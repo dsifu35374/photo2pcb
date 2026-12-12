@@ -1,0 +1,34 @@
+{
+  "components": [
+    {"ref": "U1", "value": "NE555P", "lcsc": "C46749"},
+    {"ref": "R1", "value": "10k", "lcsc": "C25804"},
+    {"ref": "R2", "value": "100k", "lcsc": "C25805"},
+    {"ref": "C1", "value": "10uF", "lcsc": "C15850"},
+    {"ref": "C2", "value": "100nF", "lcsc": "C1590"},
+    {"ref": "D1", "value": "LED 5mm", "lcsc": "C84256"}
+  ],
+  "connections": [
+    {"a": "U1-4", "b": "U1-8", "net": "VCC", "evidence": [
+      {"kind": "photo", "ref": "front.jpg@(512,204)", "detail": "4/8脚之间铜箔连续可见"},
+      {"kind": "datasheet", "ref": "NE555P pin4=RESET, pin8=VCC", "detail": "典型接法直连"}]},
+    {"a": "U1-8", "b": "C2-1", "net": "VCC", "evidence": [
+      {"kind": "photo", "ref": "front.jpg@(540,210)", "detail": "去耦电容紧邻8脚"}]},
+    {"a": "U1-1", "b": "C2-2", "net": "GND", "evidence": [
+      {"kind": "photo", "ref": "back.jpg@(311,455)", "detail": "背面铺铜直接相连"},
+      {"kind": "datasheet", "ref": "NE555P pin1=GND", "detail": ""}]},
+    {"a": "U1-6", "b": "U1-2", "net": "NET_RC", "evidence": [
+      {"kind": "photo", "ref": "front.jpg@(430,268)", "detail": "2/6脚短接走线清晰"},
+      {"kind": "datasheet", "ref": "NE555P pin2=TRIG, pin6=THR", "detail": "无稳态多谐振荡器标准接法"}]},
+    {"a": "U1-2", "b": "C1-1", "net": "NET_RC", "evidence": [
+      {"kind": "photo", "ref": "front.jpg@(412,289)", "detail": "细走线仅1像素宽"},
+      {"kind": "inferred", "ref": "555 定时电容接法", "detail": "与10uF定时电容同网"}]},
+    {"a": "U1-2", "b": "R2-2", "net": "NET_RC", "evidence": [
+      {"kind": "photo", "ref": "front.jpg@(398,301)", "detail": "被R2本体部分遮挡"}]},
+    {"a": "U1-7", "b": "R1-1", "net": "NET_DIS", "evidence": [
+      {"kind": "inferred", "ref": "可调占空比接法", "detail": "放电脚串电阻"}]},
+    {"a": "U1-3", "b": "D1-1", "net": "NET_OUT", "evidence": [
+      {"kind": "photo", "ref": "front.jpg@(560,320)", "detail": "输出脚经限流电阻到LED"}]},
+    {"a": "D1-2", "b": "C1-2", "net": "GND", "evidence": [
+      {"kind": "photo", "ref": "back.jpg@(302,470)", "detail": "焊盘边缘有锡渣，疑似相连"}]}
+  ]
+}
