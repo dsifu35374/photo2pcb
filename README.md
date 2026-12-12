@@ -65,6 +65,27 @@ python src/main.py photos/555/front.jpg photos/555/back.jpg --out work/555.eprj3
 - PCB 布局只做板框估算与器件大致摆放，不还原真实布局
 - 高速信号拓扑不在支持范围
 
+## 与现有方案的区别（Prior Art）
+
+"照片 → 电路工程"并非全新概念，国际上已有若干公开项目，本项目不回避它们，并明确差异：
+
+| 现有项目 | 它做了什么 | 本项目如何不同 |
+|----------|-----------|----------------|
+| [PCB ReTrace](https://github.com/dev-lab/pcb-retrace) | 浏览器内数字化板子：BOM、点选连线、导出 KiCad，可接多家大模型识别元件 | 面向 KiCad、靠人工点选连线；本项目面向**嘉立创EDA/.eprj3**，由 Agent **全自动**跑完整管线 |
+| [PRISM](https://github.com/KamMalinski/PRISM) | 学术项目：正反面图像半自动重建连通性，附公开数据集 | 本项目**借用其公开数据集（CC BY 4.0）做对照测试**，交付物是可直接下单的 .eprj3 |
+| AI Flow: Reverse Engineering | Rust + AI，照片 → KiCad 副本，结论带证据标签与置信度 | 本项目同样有害证据链设计，但**开源、中文、接立创商城 C 号**，且以 Agent Skill 形态分发 |
+| spark-reverse-engineer | Agent Skill：照片反推网表 + 台架验证协议 | 仅有提示词推理，**无工程生成**；本项目通过 CLI 真实产出可编辑工程并跑 DRC |
+
+**核心差异（三句话）**：
+1. **生态**：唯一面向嘉立创EDA 生态——生成 `.eprj3`、器件用 C 号官方符号封装、可直通打样与 SMT；
+2. **形态**：唯一做成**全自动 Agent Skill**，而非需要人手点选的桌面/网页工具；
+3. **可信**：证据引用 + 三级置信度 + 人工校对闭环，全部可复现、可量化、公开基准。
+
+## 参考与致谢
+
+- 测试数据参考 [PRISM 数据集](https://zenodo.org/doi/10.5281/zenodo.21101130)（CC BY 4.0）
+- 工程操作接口基于官方 [easyeda-cli-skill](https://github.com/easyeda/easyeda-cli-skill)
+
 ## 目录结构
 
 ```
