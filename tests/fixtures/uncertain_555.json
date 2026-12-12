@@ -1,0 +1,17 @@
+{
+  "uncertain": [
+    {"a": "U1-8", "b": "R2-1", "net": "VCC", "confidence": 0.42, "reason": "该处被丝印遮挡，无法确认铜箔走向"},
+    {"a": "U1-4", "b": "R2-1", "net": "VCC", "confidence": 0.38, "reason": "过孔被元件压住，无法判断是否同层"},
+    {"a": "C2-1", "b": "U1-4", "net": "VCC", "confidence": 0.35, "reason": "反光导致走线断裂处不可见"},
+    {"a": "U1-8", "b": "C2-1", "net": "VCC", "confidence": 0.31, "reason": "大面积铺铜，两点是否同网存疑"},
+    {"a": "U1-1", "b": "C1-2", "net": "GND", "confidence": 0.51, "reason": "接地铜箔大面积铺铜，单点无法确认"},
+    {"a": "D1-2", "b": "C1-2", "net": "GND", "confidence": 0.46, "reason": "焊盘边缘有锡渣，疑似相连"},
+    {"a": "U1-1", "b": "D1-2", "net": "GND", "confidence": 0.44, "reason": "被元件本体遮挡，仅露出一段铜箔"},
+    {"a": "U1-2", "b": "C1-1", "net": "NET_RC", "confidence": 0.58, "reason": "细走线在照片上仅 1 像素宽"}
+  ],
+  "known_nets": {
+    "VCC": ["U1-8"],
+    "GND": ["U1-1"],
+    "NET_RC": ["U1-6"]
+  }
+}
