@@ -1,0 +1,12 @@
+{
+  "parts": [
+    {"ref": "U1", "value": "NE555P", "package": "DIP-8", "lcsc": "C46749", "bbox": [210, 180, 120, 90], "confidence": 0.94, "evidence": "芯片刻字 NE555P 可读"},
+    {"ref": "R1", "value": "10k", "package": "0603", "lcsc": "C25804", "bbox": [400, 150, 30, 18], "confidence": 0.88, "evidence": "丝印 103"},
+    {"ref": "R2", "value": "100k", "package": "0603", "lcsc": "C25805", "bbox": [400, 190, 30, 18], "confidence": 0.86, "evidence": "丝印 104"},
+    {"ref": "C1", "value": "10uF", "package": "0805", "lcsc": "C15850", "bbox": [330, 300, 40, 24], "confidence": 0.71, "evidence": "无丝印，按容值推断"},
+    {"ref": "C2", "value": "100nF", "package": "0603", "lcsc": "C1590", "bbox": [300, 160, 26, 16], "confidence": 0.83, "evidence": "丝印 C2 与容量推断"},
+    {"ref": "D1", "value": "LED 5mm", "package": "LED-TH", "lcsc": "C84256", "bbox": [520, 320, 60, 60], "confidence": 0.9, "evidence": "封装与极性标记清晰"},
+    {"ref": "J1", "value": "USB Type-C 6P", "package": "USB-C-SMD", "lcsc": "C165948", "bbox": [60, 340, 90, 70], "confidence": 0.87, "evidence": "座子外形与引脚数吻合"},
+    {"ref": "U1", "value": "NE555P", "package": "DIP-8", "lcsc": "C46749", "bbox": [210, 180, 120, 90], "confidence": 0.62, "evidence": "背面焊点印证 8 脚"}
+  ]
+}

@@ -49,17 +49,45 @@
 4. **教学解构模式**（P2）——把网表翻译成人话，输出"这块板在干什么"的图文讲解；
 5. **同族板卡差异比对**（P2）——两块同型号板子分别重建后自动出差异报告（复用 netlist_diff 引擎）。
 
+## 快速开始（离线跑通，不需要 API Key 和 EDA）
+
+```bash
+# 一键跑完整管线：识别 → 证据链重建报告 → 测量工单
+python src/main.py --outdir work/demo
+```
+
+输出 4 个产物：
+
+| 文件 | 内容 |
+|------|------|
+| `器件清单.json` | 识别到的元件（含置信度、证据、位置框）与体检问题 |
+| `重建报告.md` | 每条连线挂在哪个证据上、置信度多少、分属绿/黄/红哪档 |
+| `测量工单.md` | 照片看不出的连线，自动排成万用表测量步骤（可打印） |
+| `汇总.json` | 各项指标的机器可读汇总 |
+
+单独运行各模块：
+
+```bash
+python src/netlist_diff.py truth.json rebuilt.json --out report.md   # 准确率比对
+python src/confidence.py board.json --out 重建报告.md --workorder 工单输入.json
+python src/measure_planner.py 工单输入.json --out 测量工单.md
+python -m unittest discover -s tests                                 # 29 个测试
+```
+
 ## 安装
 
 1. 安装嘉立创EDA专业版 **v4.1.70+**（推荐 v4.1.118+）：https://lceda.cn/page/download
 2. 安装官方 AI 命令行技能：https://github.com/easyeda/easyeda-cli-skill
-3. 安装本项目依赖：（待补充）
+3. 安装本项目依赖：（暂无需第三方库，纯标准库可跑）
 
 ## 运行
 
 ```bash
-# 待实现
-python src/main.py photos/555/front.jpg photos/555/back.jpg --out work/555.eprj3
+# 离线演示（mock 识别器）
+python src/main.py --outdir work/demo
+
+# 接入真实视觉大模型后（待实现）
+python src/main.py --provider vl --front photos/555/front.jpg --back photos/555/back.jpg
 ```
 
 ## 测试案例
@@ -102,9 +130,27 @@ python src/main.py photos/555/front.jpg photos/555/back.jpg --out work/555.eprj3
 
 ```
 photo2pcb/
-├── photos/          拍摄素材（555 / opensource / old）
-├── src/             程序源码
-├── work/            程序输出（工程文件、报告）
-├── docs/            验收表、基准榜、立项文本
+├── photos/                 拍摄素材（555 / opensource / old）
+├── src/
+│   ├── main.py             流水线入口（识别 → 报告 → 工单）
+│   ├── recognize.py        元件识别层（可插拔 Provider：mock / 视觉大模型）
+│   ├── confidence.py       证据链与置信度模型（绿/黄/红分级）
+│   ├── measure_planner.py  最小测量工单生成器（核心创新）
+│   └── netlist_diff.py     网表比对与准确率计算（裁判）
+├── tests/                  29 个单元与集成测试
+├── work/                   程序输出（工程文件、报告）
+├── docs/                   验收表、基准榜、立项文本、创新设计、拍照指南
 └── README.md
 ```
+
+## 开发进度
+
+| 模块 | 状态 |
+|------|------|
+| 网表比对与准确率计算 | ✅ 完成（5 测试） |
+| 证据链与置信度模型 | ✅ 完成（7 测试） |
+| 最小测量工单生成器 | ✅ 完成（5 测试） |
+| 元件识别层（mock） | ✅ 完成（6 测试，真实大模型待接入） |
+| 端到端离线流水线 | ✅ 完成（3 测试，产出 4 个文件） |
+| 嘉立创EDA CLI 工程生成 | ⏳ 待环境就绪 |
+| 维修复活包 / 质量守门员 / 教学解构 | ⏳ 规划中 |
