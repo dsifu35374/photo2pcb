@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# 程序输出（工程文件与截图体积大，不入库；报告类文本除外）
+work/*
+!work/.gitkeep
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 密钥与本地配置
+.env
+.env.*
+config.local.json
+
+# 大体积原始照片（超过 20MB 的单张单独存放，勿入库）
+photos/**/*.heic
