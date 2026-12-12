@@ -1,0 +1,18 @@
+{
+  "components": [
+    {"ref": "U1", "value": "NE555P", "lcsc": "C46749"},
+    {"ref": "R1", "value": "10k", "lcsc": "C25804"},
+    {"ref": "R2", "value": "100k", "lcsc": "C25805"},
+    {"ref": "C1", "value": "10uF", "lcsc": "C15850"},
+    {"ref": "C2", "value": "100nF", "lcsc": "C1590"},
+    {"ref": "D1", "value": "LED", "lcsc": "C84256"},
+    {"ref": "R9", "value": "1k", "lcsc": "C11702"}
+  ],
+  "nets": [
+    {"name": "VCC", "pins": ["U1-8", "U1-4", "R2-1", "C2-1"]},
+    {"name": "GND", "pins": ["U1-1", "C1-2", "C2-2", "D1-2", "R9-2"]},
+    {"name": "NET_RC", "pins": ["U1-2", "U1-6", "C1-1"]},
+    {"name": "NET_OUT", "pins": ["U1-3", "R1-2", "D1-1"]},
+    {"name": "NET_DIS", "pins": ["U1-7", "R1-1", "R2-2"]}
+  ]
+}
