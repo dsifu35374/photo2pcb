@@ -1,0 +1,17 @@
+{
+  "_说明": "模拟视觉模型对 555 测试板正反面照片的观察结果。clarity=clear 表示铜箔连续清晰（0.85 强证据），否则为弱照片证据（0.55）。坐标为照片像素坐标示例。",
+  "links": [
+    {"a": "U1-3", "b": "D1-1", "net": "NET_OUT", "clarity": "clear", "ref": "front.jpg@(505,300)", "detail": "OUT 脚铜箔直连 LED 焊盘"},
+    {"a": "D1-2", "b": "U1-1", "net": "GND", "clarity": "clear", "ref": "front.jpg@(478,332)", "detail": "LED 阴极到 GND 铺铜可见"},
+    {"a": "U1-3", "b": "R1-2", "net": "NET_OUT", "clarity": "clear", "ref": "front.jpg@(468,206)", "detail": "R1 右端连 OUT 走线"},
+    {"a": "U1-7", "b": "R1-1", "net": "NET_DIS", "clarity": "clear", "ref": "front.jpg@(452,178)", "detail": "DIS 到 R1 左端走线连续"},
+    {"a": "U1-7", "b": "R2-2", "net": "NET_DIS", "clarity": "clear", "ref": "front.jpg@(430,214)", "detail": "DIS 与 R2 下端同网络"},
+    {"a": "U1-8", "b": "C2-1", "net": "VCC", "clarity": "clear", "ref": "front.jpg@(288,168)", "detail": "VCC 到 C2 上端铜箔可见"},
+    {"a": "C2-2", "b": "U1-1", "net": "GND", "clarity": "clear", "ref": "front.jpg@(306,196)", "detail": "C2 下端接 GND 岛"},
+    {"a": "U1-2", "b": "U1-6", "net": "NET_RC", "clarity": "clear", "ref": "front.jpg@(238,232)", "detail": "TRIG 与 THR 有明显短接线"},
+    {"a": "C1-1", "b": "U1-6", "net": "NET_RC", "clarity": "clear", "ref": "front.jpg@(330,272)", "detail": "C1 上端连 THR"},
+    {"a": "C1-2", "b": "U1-1", "net": "GND", "clarity": "clear", "ref": "front.jpg@(352,300)", "detail": "C1 下端接地"},
+    {"a": "R2-1", "b": "U1-8", "net": "VCC", "clarity": "faint", "ref": "front.jpg@(392,158)", "detail": "VCC 支路疑似，被丝印部分遮挡"},
+    {"a": "U1-8", "b": "U1-4", "net": "VCC", "clarity": "faint", "ref": "back.jpg@(214,196)", "detail": "背面焊盘之间疑似相连"}
+  ]
+}

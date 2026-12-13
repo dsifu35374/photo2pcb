@@ -307,136 +307,203 @@ return out;"""
 # ---------------------------------------------------------------- live：可执行 JS 四阶段
 
 def js_phase_create(friendly_name: str, project_name: str) -> str:
-    """阶段 1：创建工程 + 打开 + 原理图 + PCB。
+    """阶段 1：创建工程 + 打开 + 配对文档（含重名修复）。
 
-    实测结论（2026-12-13 探针）：createProject 只写盘，工程树不加载
-    （getAllProjectsUuid 为空、getReadyState=notLoaded），必须 openProject(uuid)
-    后 waitForReady 才为 true。createProject 也不初始化任何文档，须显式创建。
+    实测结论（2026-12-13 探针）：
+      1. createProject 只写盘，工程树不加载，必须 openProject + waitForReady 重试；
+      2. 必须用 createBoard() 生成配对文档，分开建再拼 importChanges 导不进元件；
+      3. createProject 会另留一张同名 Schematic1（带图页），与 createBoard 的空壳配对原理图
+         重名 → 放件报"原理图名称不唯一"。这里自动重绑 Board 到带图页那张，删空壳与旧板。
     """
-    return f"""const uuid = await eda.dmt_Project.createProject(
-  {sanitize_js(friendly_name)}, {sanitize_js(project_name)}, undefined, undefined,
-  '拍板建 Photo2PCB 反向重建', undefined, 'eprj3');
-if (!uuid) throw new Error('createProject 返回空，创建失败');
-// 新建工程落盘+首个窗口加载较慢，先等 2s 再打开
-await new Promise(r => eda.sys_Timer.setTimeoutTimer('cd' + Math.random(), 2000, r));
-let ready = false;
-for (let attempt = 0; attempt < 3 && !ready; attempt++) {{
-  try {{ await eda.dmt_Project.openProject(uuid); }} catch (e) {{}}
-  for (let i = 0; i < 10 && !ready; i++) {{
-    try {{ ready = await eda.dmt_Project.waitForReady(); }} catch (e) {{}}
-    if (!ready) await new Promise(r => eda.sys_Timer.setTimeoutTimer('wr' + Math.random(), 1000, r));
-  }}
-}}
-if (!ready) throw new Error('openProject 后工程树仍未就绪（3 轮 × 10 次重试）');
-// 关键：必须用 createBoard() 一次生成"配对且关联"的原理图+PCB。
-// 分开 createSchematic + createPcb 再 createBoard(sch,pcb) 拼出来的工程，
-// importChanges 导不进任何元件（2026-12-13 实测）。
-const boardName = await eda.dmt_Board.createBoard();
-if (!boardName) throw new Error('createBoard 失败');
-for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {{
-  await new Promise(r => eda.sys_Timer.setTimeoutTimer('wb' + Math.random(), 800, r));
-}}
-let schs = null, pcbs = null, boards = null;
-for (let i = 0; i < 6 && (!schs || !schs.length || !pcbs || !pcbs.length); i++) {{
-  schs = await eda.dmt_Schematic.getAllSchematicsInfo();
-  pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
-  if (!schs || !schs.length || !pcbs || !pcbs.length) {{
-    await new Promise(r => eda.sys_Timer.setTimeoutTimer('wr' + Math.random(), 1000, r));
-  }}
-}}
-boards = await eda.dmt_Board.getAllBoardsInfo();
-if (!schs || !schs.length || !pcbs || !pcbs.length) throw new Error('Board 创建后文档未就绪');
+    repair = """// createProject 会另留一个同名 Schematic1（带图页），而 createBoard 的配对原理图页列表为空，
+// 重名会让放件报"原理图名称不唯一"。自动修复：选带图页的那张，重绑 Board，删空壳与旧板。
+const withPages = schs.filter(s => (s.page || []).length > 0);
+const shells = schs.filter(s => !(s.page || []).length);
+let workSch = null;
+if (withPages.length) {
+  workSch = withPages[0];
+  if (boards && boards.length && boards[0].schematic && boards[0].schematic.uuid !== workSch.uuid) {
+    const oldBoard = boards[0];
+    const newBoard = await eda.dmt_Board.createBoard(workSch.uuid, pcbs[0].uuid);
+    for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {
+      await new Promise(r => eda.sys_Timer.setTimeoutTimer('rb' + Math.random(), 800, r));
+    }
+    if (newBoard) { try { await eda.dmt_Board.deleteBoard(oldBoard.name); } catch (e) {} }
+    for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {
+      await new Promise(r => eda.sys_Timer.setTimeoutTimer('rc' + Math.random(), 800, r));
+    }
+  }
+  for (const sh of shells) {
+    try { await eda.dmt_Schematic.deleteSchematic(sh.uuid); } catch (e) {}
+  }
+} else if (shells.length) {
+  workSch = shells[0];
+  try { await eda.dmt_Schematic.createSchematicPage(workSch.uuid); } catch (e) {}
+  for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {
+    await new Promise(r => eda.sys_Timer.setTimeoutTimer('rp' + Math.random(), 800, r));
+  }
+}
+const finalSchs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
+if (!finalSchs.length) throw new Error('没有可用的原理图');
+if (finalSchs.length > 1) {
+  let k = 1;
+  for (const s of finalSchs) {
+    if (s.uuid !== (workSch ? workSch.uuid : finalSchs[0].uuid)) {
+      try { await eda.dmt_Schematic.modifySchematicName(s.uuid, 'Schematic_dup' + (k++)); } catch (e) {}
+    }
+  }
+}
 let info = null;
-try {{ info = await eda.dmt_Project.getCurrentProjectInfo(); }} catch (e) {{}}
-return {{uuid, boardName, schUuid: schs[0].uuid, pcbUuid: pcbs[0].uuid,
-         boardUuid: boards?.[0]?.uuid || null, name: info?.friendlyName || null,
-         folder: info?.teamUuid || null}};"""
+try { info = await eda.dmt_Project.getCurrentProjectInfo(); } catch (e) {}
+return {uuid: uuid, boardName: boardName,
+        schUuid: (workSch ? workSch.uuid : finalSchs[0].uuid), pcbUuid: pcbs[0].uuid,
+        name: info ? info.friendlyName : null, folder: info ? info.teamUuid : null};
+"""
+
+    head = (
+        "const uuid = await eda.dmt_Project.createProject("
+        + sanitize_js(friendly_name) + ", " + sanitize_js(project_name) + ", undefined, undefined,\n"
+        "  '拍板建 Photo2PCB 反向重建', undefined, 'eprj3');\n"
+        "if (!uuid) throw new Error('createProject 返回空，创建失败');\n"
+        "await new Promise(r => eda.sys_Timer.setTimeoutTimer('cd' + Math.random(), 2000, r));\n"
+        "let ready = false;\n"
+        "for (let attempt = 0; attempt < 3 && !ready; attempt++) {\n"
+        "  try { await eda.dmt_Project.openProject(uuid); } catch (e) {}\n"
+        "  for (let i = 0; i < 10 && !ready; i++) {\n"
+        "    try { ready = await eda.dmt_Project.waitForReady(); } catch (e) {}\n"
+        "    if (!ready) await new Promise(r => eda.sys_Timer.setTimeoutTimer('wr' + Math.random(), 1000, r));\n"
+        "  }\n"
+        "}\n"
+        "if (!ready) throw new Error('openProject 后工程树仍未就绪（3 轮 × 10 次重试）');\n"
+        "const boardName = await eda.dmt_Board.createBoard();\n"
+        "if (!boardName) throw new Error('createBoard 失败');\n"
+        "for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {\n"
+        "  await new Promise(r => eda.sys_Timer.setTimeoutTimer('wb' + Math.random(), 800, r));\n"
+        "}\n"
+        "let schs = null, pcbs = null, boards = null;\n"
+        "for (let i = 0; i < 6 && (!schs || !schs.length || !pcbs || !pcbs.length); i++) {\n"
+        "  schs = await eda.dmt_Schematic.getAllSchematicsInfo();\n"
+        "  pcbs = await eda.dmt_Pcb.getAllPcbsInfo();\n"
+        "  if (!schs || !schs.length || !pcbs || !pcbs.length) {\n"
+        "    await new Promise(r => eda.sys_Timer.setTimeoutTimer('ws' + Math.random(), 1000, r));\n"
+        "  }\n"
+        "}\n"
+        "boards = await eda.dmt_Board.getAllBoardsInfo();\n"
+        "if (!schs || !schs.length || !pcbs || !pcbs.length) throw new Error('Board 创建后文档未就绪');\n"
+        "\n"
+    )
+    return head + repair
 
 
 def js_phase_schematic(plan: GenPlan) -> str:
-    """阶段 2：原理图放件 + 连线。
-
-    放件链路照抄实操案例验证过的写法（tmp/v13_add.js）：
-    getByLcscIds → add(designator 指定位号) → getGeometry 读真实引脚坐标。
-    连线用真实引脚坐标、按 L 型拆段 [坑10]，网络内引脚逐个链接成链；
-    Source 写后必须等 waitForAllDocsConsistent + waitForPersistReady（SKILL.md 硬性要求）。
-    """
+    """阶段 2：原理图放件 + 连线（静态 JS + 数据注入，避免 f-string 花括号地狱）。"""
     comps = [{"ref": c.ref, "lcsc": c.lcsc, "x": c.sch_x, "y": c.sch_y} for c in plan.components]
     nets = {net: [[ref, pin] for ref, pin in pins] for net, pins in plan.nets.items()}
-    return f"""const projectId=(await eda.dmt_Project.getCurrentProjectInfo()).uuid;
-let ready=false;
-for(let i=0;i<10 && !ready;i++) {{
-  try {{ ready=await eda.dmt_Project.waitForReady(); }} catch(e) {{}}
-  if(!ready) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('r'+Math.random(),1000,r));
-}}
-let schList=null;
-for(let i=0;i<5 && (!schList||!schList.length);i++) {{
-  schList=await eda.dmt_Schematic.getAllSchematicsInfo();
-  if(!schList||!schList.length) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('s'+Math.random(),1000,r));
-}}
-if(!schList||!schList.length) throw new Error('工程内没有原理图文档');
-const sch=schList[0];
-const identity={{projectId,schematicName:sch.name,pageName:sch.page[0].name}};
-const COMP={json.dumps(comps, ensure_ascii=False)};
-const NETS={json.dumps(nets, ensure_ascii=False)};
-const pins={{}};
+    head = (
+        "const projectId=(await eda.dmt_Project.getCurrentProjectInfo()).uuid;\n"
+        "let ready=false;\n"
+        "for(let i=0;i<10 && !ready;i++){\n"
+        "  try { ready=await eda.dmt_Project.waitForReady(); } catch(e) {}\n"
+        "  if(!ready) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('r'+Math.random(),1000,r));\n"
+        "}\n"
+        "let schList=null;\n"
+        "for(let i=0;i<5 && (!schList||!schList.length);i++){\n"
+        "  schList=await eda.dmt_Schematic.getAllSchematicsInfo();\n"
+        "  if(!schList||!schList.length) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('s'+Math.random(),1000,r));\n"
+        "}\n"
+        "if(!schList||!schList.length) throw new Error('工程内没有原理图文档');\n"
+        "const sch=schList[0];\n"
+        "const identity={projectId:projectId,schematicName:sch.name,pageName:sch.page[0].name};\n"
+        "const COMP=" + json.dumps(comps, ensure_ascii=False) + ";\n"
+        "const NETS=" + json.dumps(nets, ensure_ascii=False) + ";\n"
+    )
+    body = r"""const pins={};
 const placed=[];
-for (const c of COMP) {{
-  try {{
+for (const c of COMP) {
+  try {
     const dev=await eda.lib_Device.getByLcscIds(c.lcsc);
-    if(!dev||!dev.libraryUuid) {{ placed.push({{ref:c.ref,ok:false,err:'库里无此C号'}}); continue; }}
-    const r=await eda.sch_SourcePrimitiveComponent.add({{...identity,libraryUuid:dev.libraryUuid,name:dev.name,x:c.x,y:c.y,designator:c.ref}});
-    if(!r.ok) {{ placed.push({{ref:c.ref,ok:false,err:JSON.stringify(r.error)}}); continue; }}
-    const g=await eda.sch_SourcePin.getGeometry({{...identity,primitiveId:r.value.primitiveId}});
-    pins[c.ref]={{}};
-    for(const p of (g.ok?g.value:[])) pins[c.ref][String(p.pinNumber)]={{x:Math.round(p.x),y:Math.round(p.y)}};
-    placed.push({{ref:c.ref,ok:true}});
-  }} catch(e) {{ placed.push({{ref:c.ref,ok:false,err:e.message}}); }}
-}}
+    if(!dev||!dev.libraryUuid) { placed.push({ref:c.ref,ok:false,err:'库里无此C号'}); continue; }
+    const r=await eda.sch_SourcePrimitiveComponent.add({...identity,libraryUuid:dev.libraryUuid,name:dev.name,x:c.x,y:c.y,designator:c.ref});
+    if(!r.ok) { placed.push({ref:c.ref,ok:false,err:JSON.stringify(r.error)}); continue; }
+    const g=await eda.sch_SourcePin.getGeometry({...identity,primitiveId:r.value.primitiveId});
+    pins[c.ref]={};
+    for(const p of (g.ok?g.value:[])) pins[c.ref][String(p.pinNumber)]={x:Math.round(p.x),y:Math.round(p.y)};
+    placed.push({ref:c.ref,ok:true});
+  } catch(e) { placed.push({ref:c.ref,ok:false,err:e.message}); }
+}
 const wireErrs=[];
-// 拐点避让表：所有引脚坐标 → 所属网络（不在网表里的引脚记 null）。
-// L 型拐点若恰好落在别家引脚上，会形成 T 型连接把两个网络短在一起
-// （2026-12-13 实测：U1.1 被并进 VCC、J1.1 被并进 GND）
-const pinNet={{}};
-for(const [ref,pmap] of Object.entries(pins)) {{
+// 引脚占用表：坐标 → 所属网络（不在网表里的引脚记 null）。
+// 连线既要"拐点"避开别家引脚，也要"线段"不压过别家引脚（实测教训：
+// U1.8→U1.4 横穿符号压到 U1.1、B4A9 垂直段穿过 A1B12，都会把两个网络短在一起）。
+const pinNet={};
+for(const [ref,pmap] of Object.entries(pins)) {
   for(const [pn,p] of Object.entries(pmap)) pinNet[p.x+','+p.y]=null;
-}}
-for(const [net,ps] of Object.entries(NETS)) {{
-  for(const [ref,pin] of ps) {{ const p=pins[ref]&&pins[ref][pin]; if(p) pinNet[p.x+','+p.y]=net; }}
-}}
-function freeCorner(cx,cy,net) {{
-  let x=cx,y=cy;
-  for(let k=0;k<8;k++) {{
-    const owner=pinNet[x+','+y];
-    // undefined=该点没有引脚；===net=自家引脚，都可以落
-    if(owner===undefined||owner===net) return {{x,y}};
-    y+=10;  // 落在别家引脚（含未接网络的引脚）上：沿空白格推开 10mil 再试
-  }}
-  return {{x,y}};
-}}
-for(const [net,ps] of Object.entries(NETS)) {{
+}
+for(const [net,ps] of Object.entries(NETS)) {
+  for(const [ref,pin] of ps) { const p=pins[ref]&&pins[ref][pin]; if(p) pinNet[p.x+','+p.y]=net; }
+}
+function segBlocked(p,q,net) {
+  const horiz = Math.abs(p.y-q.y) < 1e-6;
+  for (const key of Object.keys(pinNet)) {
+    const owner = pinNet[key];
+    if (owner === net) continue;
+    const parts = key.split(',').map(Number);
+    const sx = parts[0], sy = parts[1];
+    if (sx === p.x && sy === p.y) continue;
+    if (sx === q.x && sy === q.y) continue;
+    if (horiz) {
+      if (Math.abs(sy - p.y) < 1e-6 && sx > Math.min(p.x,q.x) && sx < Math.max(p.x,q.x)) return true;
+    } else {
+      if (Math.abs(sx - p.x) < 1e-6 && sy > Math.min(p.y,q.y) && sy < Math.max(p.y,q.y)) return true;
+    }
+  }
+  return false;
+}
+function anyBlocked(segs, net) { return segs.some(sg => segBlocked(sg[0], sg[1], net)); }
+function candidatePaths(a, b) {
+  const paths = [];
+  if (Math.abs(a.x-b.x) < 1e-6 || Math.abs(a.y-b.y) < 1e-6) paths.push([[a,b]]);
+  if (a.ref === b.ref) {
+    for (const off of [100, -100, 160, -160]) {
+      const cy = (off > 0 ? Math.max(a.y,b.y) : Math.min(a.y,b.y)) + off;
+      paths.push([[a,{x:a.x,y:cy}],[{x:a.x,y:cy},{x:b.x,y:cy}],[{x:b.x,y:cy},b]]);
+    }
+  }
+  paths.push([[a,{x:b.x,y:a.y}],[{x:b.x,y:a.y},b]]);
+  paths.push([[a,{x:a.x,y:b.y}],[{x:a.x,y:b.y},b]]);
+  for (const k of [30, 60, 90, -30, -60, -90]) {
+    const cy = a.y + k;
+    paths.push([[a,{x:a.x,y:cy}],[{x:a.x,y:cy},{x:b.x,y:cy}],[{x:b.x,y:cy},b]]);
+    const cx = b.x + k;
+    paths.push([[a,{x:cx,y:a.y}],[{x:cx,y:a.y},{x:cx,y:b.y}],[{x:cx,y:b.y},b]]);
+  }
+  return paths;
+}
+for(const [net,ps] of Object.entries(NETS)) {
   const pts=[];
-  for(const [ref,pin] of ps) {{
+  for(const [ref,pin] of ps) {
     const p=pins[ref]&&pins[ref][pin];
-    if(p) pts.push(p);
+    if(p) pts.push({x:p.x, y:p.y, ref:ref, pin:String(pin)});
     else wireErrs.push(net+': 引脚不存在 '+ref+'.'+pin);
-  }}
-  for(let i=1;i<pts.length;i++) {{
+  }
+  for(let i=1;i<pts.length;i++) {
     const a=pts[i-1], b=pts[i];
-    const corner=freeCorner(b.x,a.y,net);
-    let segs;
-    if(Math.abs(a.x-b.x)<1e-6||Math.abs(a.y-b.y)<1e-6) segs=[[a,b]];
-    else if(corner.y===a.y) segs=[[a,corner],[corner,b]];
-    else segs=[[a,{{x:a.x,y:corner.y}}],[{{x:a.x,y:corner.y}},{{x:b.x,y:corner.y}}],[{{x:b.x,y:corner.y}},b]];
-    for(const [p,q] of segs) {{
-      const wr=await eda.sch_SourcePrimitiveWire.add({{...identity,line:[[p.x,p.y],[q.x,q.y]],net}});
+    let segs=null;
+    for (const cand of candidatePaths(a,b)) {
+      if (!anyBlocked(cand, net)) { segs = cand; break; }
+    }
+    if (!segs) { segs = candidatePaths(a,b)[0]; wireErrs.push(net+': 无可用通道，已用默认路径'); }
+    for(const [p,q] of segs) {
+      const wr=await eda.sch_SourcePrimitiveWire.add({...identity,line:[[p.x,p.y],[q.x,q.y]],net});
       if(!wr.ok) wireErrs.push(net+': '+JSON.stringify(wr.error));
-    }}
-  }}
-}}
-await eda.sch_Document.waitForAllDocsConsistent({{timeoutMs:60000}});
-await eda.sch_SourceDocument.waitForPersistReady({{projectId,timeoutMs:60000}});
-return {{placed, wireErrors:wireErrs, pinComps:Object.keys(pins).length}};"""
+    }
+  }
+}
+await eda.sch_Document.waitForAllDocsConsistent({timeoutMs:60000});
+await eda.sch_SourceDocument.waitForPersistReady({projectId:projectId,timeoutMs:60000});
+return {placed:placed, wireErrors:wireErrs, pinComps:Object.keys(pins).length};
+"""
+    return head + body
 
 
 def js_phase_pcb(plan: GenPlan, timeout_s: int = 600) -> str:

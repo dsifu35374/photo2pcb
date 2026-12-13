@@ -114,6 +114,45 @@ def plan_tests(candidates: list[Candidate], known_pins: dict[str, set[str]] | No
     return steps
 
 
+def plan_budgeted(candidates: list[Candidate], known_pins: dict[str, set[str]] | None = None,
+                  budget: int = 10) -> tuple[list[TestStep], int]:
+    """预算制工单（≤budget 次）：优先把"还没进任何网络"的引脚测进来。
+
+    策略（按收益降序）：
+      1. **引脚覆盖**：每个未入网引脚配一次测量，对手选"已入网的锚点"——
+         测通即并入网络，还能靠传递性一次带出多条连线；
+      2. 一端是锚点的其余测量；
+      3. 能一次解决更多候选的；
+    返回 (选中步骤, 全部候选步数)；超出预算的疑问在报告里列出，由人决定是否补测。
+    """
+    steps = plan_tests(candidates, known_pins)
+    anchors = {p for pins in (known_pins or {}).values() for p in pins}
+    all_pins = {p for s in steps for p in (s.probe_red, s.probe_black)}
+    unanchored = all_pins - anchors
+
+    ordered: list[TestStep] = []
+    covered: set[str] = set()
+    # 1) 引脚覆盖：优先让未入网引脚连到锚点
+    for step in steps:
+        pair = {step.probe_red, step.probe_black}
+        new_pins = (pair & unanchored) - covered
+        has_anchor = bool(pair & anchors)
+        if new_pins and has_anchor:
+            ordered.append(step)
+            covered |= new_pins
+    # 2) 其余：按锚点优先 + 解决条数
+    rest = [s for s in steps if s not in ordered]
+    rest.sort(key=lambda s: (
+        -(int(s.probe_red in anchors) + int(s.probe_black in anchors)),
+        -len(s.resolves), s.index))
+    ordered += rest
+
+    chosen = ordered[:max(0, int(budget))]
+    for i, s in enumerate(chosen, start=1):
+        s.index = i
+    return chosen, len(steps)
+
+
 def naive_test_count(candidates: list[Candidate]) -> int:
     """不做优化的傻办法：每条疑问测一次。"""
     return len(candidates)
@@ -121,7 +160,8 @@ def naive_test_count(candidates: list[Candidate]) -> int:
 
 # ---------------------------------------------------------------- 输出
 
-def render_workorder(steps: list[TestStep], candidates: list[Candidate], title: str = "测量工单") -> str:
+def render_workorder(steps: list[TestStep], candidates: list[Candidate], title: str = "测量工单",
+                     total_steps: int | None = None) -> str:
     saved = max(0, naive_test_count(candidates) - len(steps))
     lines = [
         f"# {title}",
@@ -129,6 +169,11 @@ def render_workorder(steps: list[TestStep], candidates: list[Candidate], title: 
         f"照片无法确认的连线共 **{len(candidates)}** 条；",
         f"按链式传递合并后，只需测量 **{len(steps)}** 次（省下 {saved} 次）。",
         "",
+    ]
+    if total_steps and total_steps > len(steps):
+        lines += [f"> 以上为 **≤{len(steps)} 次预算**内信息增益最高的测量；",
+                  f"> 另有 {total_steps - len(steps)} 条低优先级疑问未列入，可人工决定是否补测。", ""]
+    lines += [
         "> 使用万用表**蜂鸣档（通断档）**。表笔接触引脚焊盘或测试点，听到蜂鸣即“通”。",
         "> 带电测量前请先断电并放电，只测不通电状态的连通性。",
         "",

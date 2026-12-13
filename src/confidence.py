@@ -4,7 +4,9 @@
 也是本项目与"黑箱识图工具"的根本区别。
 
 证据种类与权重（可相加，用 1-∏(1-w) 合并，避免简单相加超过 1）：
-  measured  实测（万用表/示波器）  1.00  —— 最高，一测定音
+  measured   实测（万用表/示波器）  1.00  —— 最高，一测定音
+  confirmed  人工校对确认（M5 闭环） 0.92  —— 人看过照片/板子后确认
+  photo_trace 照片铜箔清晰连续       0.85  —— 高分辨率下可直接读取
   datasheet 器件手册引脚定义       0.75  —— 强先验
   photo     照片可见铜箔/焊盘      0.55  —— 中等，受分辨率限制
   inferred  功能推断（典型电路）    0.35  —— 弱，仅作参考
@@ -22,10 +24,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Literal
 
-EvidenceKind = Literal["measured", "datasheet", "photo", "inferred"]
+EvidenceKind = Literal["measured", "confirmed", "photo_trace", "datasheet", "photo", "inferred"]
 
 WEIGHTS: dict[str, float] = {
     "measured": 1.00,
+    "confirmed": 0.92,
+    "photo_trace": 0.85,
     "datasheet": 0.75,
     "photo": 0.55,
     "inferred": 0.35,
@@ -49,7 +53,8 @@ class Evidence:
         return WEIGHTS[self.kind]
 
     def describe(self) -> str:
-        label = {"measured": "实测", "datasheet": "手册", "photo": "照片", "inferred": "推断"}[self.kind]
+        label = {"measured": "实测", "confirmed": "人工确认", "photo_trace": "照片(铜箔清晰)",
+                 "datasheet": "手册", "photo": "照片", "inferred": "推断"}[self.kind]
         text = f"{label}：{self.ref}" if self.ref else label
         return f"{text}（{self.detail}）" if self.detail else text
 
@@ -62,6 +67,7 @@ class Connection:
     evidence: list[Evidence] = field(default_factory=list)
     net: str | None = None
     reason: str = ""
+    voided: bool = False  # 被实测否定或证据冲突 → 作废，绝不进网表
 
     @property
     def pair(self) -> tuple[str, str]:
@@ -78,6 +84,8 @@ class Connection:
 
     @property
     def level(self) -> str:
+        if self.voided:
+            return "red"
         s = self.score
         if s >= GREEN:
             return "green"
@@ -96,6 +104,7 @@ class Connection:
         else:
             self.evidence = [Evidence("measured", ref, "实测不通，本条连线作废")]
             self.reason = "实测否定"
+            self.voided = True
         return self
 
     def describe_evidence(self) -> str:
@@ -125,7 +134,7 @@ class Board:
         }
 
     def to_workorder_input(self) -> dict:
-        """导出给 measure_planner 的输入结构。"""
+        """导出给 measure_planner 的输入结构（作废项除外）。"""
         uncertain = [
             {
                 "a": c.a,
@@ -135,7 +144,7 @@ class Board:
                 "reason": c.describe_evidence() or c.reason or "证据不足",
             }
             for c in self.connections
-            if c.level in ("yellow", "red")
+            if c.level in ("yellow", "red") and not c.voided
         ]
         known = {}
         for c in self.by_level("green"):

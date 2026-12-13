@@ -1,0 +1,186 @@
+{
+  "parts": [
+    {
+      "ref": "U1",
+      "value": "NE555",
+      "package": "SOP-8",
+      "lcsc": "C504549",
+      "bbox": [
+        5090,
+        850,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（SOP-8）"
+    },
+    {
+      "ref": "R1",
+      "value": "100k",
+      "package": "0603",
+      "lcsc": "C25804",
+      "bbox": [
+        5370,
+        850,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "R2",
+      "value": "110k",
+      "package": "0603",
+      "lcsc": "C25805",
+      "bbox": [
+        5520,
+        850,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "C1",
+      "value": "10uF",
+      "package": "0805",
+      "lcsc": "C15850",
+      "bbox": [
+        5670,
+        850,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0805）"
+    },
+    {
+      "ref": "C2",
+      "value": "100nF",
+      "package": "0603",
+      "lcsc": "C1590",
+      "bbox": [
+        5090,
+        1140,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "C3",
+      "value": "100nF",
+      "package": "0603",
+      "lcsc": "C1590",
+      "bbox": [
+        5370,
+        710,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "R3",
+      "value": "1k",
+      "package": "0603",
+      "lcsc": "C21190",
+      "bbox": [
+        4850,
+        1270,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "D2",
+      "value": "绿",
+      "package": "0805",
+      "lcsc": "C72043",
+      "bbox": [
+        4970,
+        1270,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0805）"
+    },
+    {
+      "ref": "R4",
+      "value": "5.1k",
+      "package": "0603",
+      "lcsc": "C23186",
+      "bbox": [
+        4445,
+        970,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "R5",
+      "value": "5.1k",
+      "package": "0603",
+      "lcsc": "C23186",
+      "bbox": [
+        4563,
+        970,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "R6",
+      "value": "1k",
+      "package": "0603",
+      "lcsc": "C21190",
+      "bbox": [
+        5520,
+        710,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0603）"
+    },
+    {
+      "ref": "D1",
+      "value": "红",
+      "package": "0805",
+      "lcsc": "C84256",
+      "bbox": [
+        5670,
+        710,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（0805）"
+    },
+    {
+      "ref": "J1",
+      "value": "Type-C-16P",
+      "package": "混合",
+      "lcsc": "C165948",
+      "bbox": [
+        4494,
+        660,
+        60,
+        60
+      ],
+      "confidence": 0.9,
+      "evidence": "丝印/封装清晰可辨（混合）"
+    }
+  ]
+}

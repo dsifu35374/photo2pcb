@@ -1,0 +1,341 @@
+{
+  "_说明": "按板面距离模拟视觉模型可见性：≤200mil 清晰(0.85)，200~320mil 弱证据(0.55)，更远需实测",
+  "links": [
+    {
+      "a": "J1-A4B9",
+      "b": "J1-B4A9",
+      "net": "VCC",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "U1-8",
+      "b": "U1-4",
+      "net": "VCC",
+      "clarity": "clear",
+      "ref": "front.jpg@(3620,-620)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "U1-8",
+      "b": "R1-1",
+      "net": "VCC",
+      "clarity": "faint",
+      "ref": "front.jpg@(3760,-620)",
+      "detail": "板面距离 280mil，部分被丝印遮挡"
+    },
+    {
+      "a": "U1-8",
+      "b": "C2-1",
+      "net": "VCC",
+      "clarity": "faint",
+      "ref": "front.jpg@(3620,-475)",
+      "detail": "板面距离 290mil，部分被丝印遮挡"
+    },
+    {
+      "a": "U1-4",
+      "b": "R1-1",
+      "net": "VCC",
+      "clarity": "faint",
+      "ref": "front.jpg@(3760,-620)",
+      "detail": "板面距离 280mil，部分被丝印遮挡"
+    },
+    {
+      "a": "U1-4",
+      "b": "C2-1",
+      "net": "VCC",
+      "clarity": "faint",
+      "ref": "front.jpg@(3620,-475)",
+      "detail": "板面距离 290mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R3-1",
+      "b": "C2-1",
+      "net": "VCC",
+      "clarity": "faint",
+      "ref": "front.jpg@(3500,-265)",
+      "detail": "板面距离 273mil，部分被丝印遮挡"
+    },
+    {
+      "a": "U1-7",
+      "b": "R1-2",
+      "net": "NET_DIS",
+      "clarity": "faint",
+      "ref": "front.jpg@(3760,-620)",
+      "detail": "板面距离 280mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R1-2",
+      "b": "R2-1",
+      "net": "NET_DIS",
+      "clarity": "clear",
+      "ref": "front.jpg@(3975,-620)",
+      "detail": "板面距离 150mil，铜箔连续可辨"
+    },
+    {
+      "a": "U1-2",
+      "b": "U1-6",
+      "net": "NET_RC2",
+      "clarity": "clear",
+      "ref": "front.jpg@(3620,-620)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "R2-2",
+      "b": "C1-1",
+      "net": "NET_RC2",
+      "clarity": "clear",
+      "ref": "front.jpg@(4125,-620)",
+      "detail": "板面距离 150mil，铜箔连续可辨"
+    },
+    {
+      "a": "U1-1",
+      "b": "C2-2",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3620,-475)",
+      "detail": "板面距离 290mil，部分被丝印遮挡"
+    },
+    {
+      "a": "U1-1",
+      "b": "C3-2",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3760,-690)",
+      "detail": "板面距离 313mil，部分被丝印遮挡"
+    },
+    {
+      "a": "C1-2",
+      "b": "R6-2",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(4125,-690)",
+      "detail": "板面距离 205mil，部分被丝印遮挡"
+    },
+    {
+      "a": "C2-2",
+      "b": "D2-2",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3560,-265)",
+      "detail": "板面距离 177mil，铜箔连续可辨"
+    },
+    {
+      "a": "C3-2",
+      "b": "R6-2",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3975,-760)",
+      "detail": "板面距离 150mil，铜箔连续可辨"
+    },
+    {
+      "a": "R4-2",
+      "b": "R5-2",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3034,-500)",
+      "detail": "板面距离 118mil，铜箔连续可辨"
+    },
+    {
+      "a": "R4-2",
+      "b": "J1-A1B12",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(2999,-655)",
+      "detail": "板面距离 314mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R4-2",
+      "b": "J1-B1A12",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(2999,-655)",
+      "detail": "板面距离 314mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R4-2",
+      "b": "J1-2",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(2999,-655)",
+      "detail": "板面距离 314mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R4-2",
+      "b": "J1-3",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(2999,-655)",
+      "detail": "板面距离 314mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R4-2",
+      "b": "J1-4",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(2999,-655)",
+      "detail": "板面距离 314mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R5-2",
+      "b": "J1-A1B12",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3058,-655)",
+      "detail": "板面距离 318mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R5-2",
+      "b": "J1-B1A12",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3058,-655)",
+      "detail": "板面距离 318mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R5-2",
+      "b": "J1-2",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3058,-655)",
+      "detail": "板面距离 318mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R5-2",
+      "b": "J1-3",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3058,-655)",
+      "detail": "板面距离 318mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R5-2",
+      "b": "J1-4",
+      "net": "GND",
+      "clarity": "faint",
+      "ref": "front.jpg@(3058,-655)",
+      "detail": "板面距离 318mil，部分被丝印遮挡"
+    },
+    {
+      "a": "J1-A1B12",
+      "b": "J1-B1A12",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-A1B12",
+      "b": "J1-2",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-A1B12",
+      "b": "J1-3",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-A1B12",
+      "b": "J1-4",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-B1A12",
+      "b": "J1-2",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-B1A12",
+      "b": "J1-3",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-B1A12",
+      "b": "J1-4",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-2",
+      "b": "J1-3",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-2",
+      "b": "J1-4",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-3",
+      "b": "J1-4",
+      "net": "GND",
+      "clarity": "clear",
+      "ref": "front.jpg@(3024,-810)",
+      "detail": "板面距离 0mil，铜箔连续可辨"
+    },
+    {
+      "a": "U1-5",
+      "b": "C3-1",
+      "net": "CV",
+      "clarity": "faint",
+      "ref": "front.jpg@(3760,-690)",
+      "detail": "板面距离 313mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R3-2",
+      "b": "D2-1",
+      "net": "PWR_LED",
+      "clarity": "clear",
+      "ref": "front.jpg@(3440,-200)",
+      "detail": "板面距离 120mil，铜箔连续可辨"
+    },
+    {
+      "a": "J1-A5",
+      "b": "R4-1",
+      "net": "CC1",
+      "clarity": "faint",
+      "ref": "front.jpg@(2999,-655)",
+      "detail": "板面距离 314mil，部分被丝印遮挡"
+    },
+    {
+      "a": "J1-B5",
+      "b": "R5-1",
+      "net": "CC2",
+      "clarity": "faint",
+      "ref": "front.jpg@(3058,-655)",
+      "detail": "板面距离 318mil，部分被丝印遮挡"
+    },
+    {
+      "a": "R6-1",
+      "b": "D1-2",
+      "net": "LED_K",
+      "clarity": "clear",
+      "ref": "front.jpg@(4125,-760)",
+      "detail": "板面距离 150mil，铜箔连续可辨"
+    }
+  ]
+}

@@ -126,26 +126,118 @@ class MockProvider:
 
 
 class VLProvider:
-    """真实视觉大模型识别器（待实现）。
+    """真实视觉大模型识别器（OpenAI 兼容协议，五家厂商通用）。
 
-    实现要点（接入时按这个顺序做）：
-      1. 读照片 → base64 编码 → 按厂商 SDK 发多图请求；
-      2. 提示词要求模型只输出 JSON 数组，每项含 ref/value/package/bbox/confidence/evidence；
-      3. 用 validate_parts 体检，不合格的让模型重试一次；
-      4. 交叉校验：同一元件在正反面都出现时，位号必须一致，否则降置信度。
+    为什么要自建薄客户端而不是用各家 SDK：
+      - 比赛要求同一作品横跨 ≥5 家厂商实测，SDK 依赖会打架；
+      - DeepSeek / 通义千问 / 智谱 GLM / MiniMax / Kimi 都提供 OpenAI 兼容端点，
+        同一段代码换 base_url + model 就能跑，横评天然公平。
+
+    用法：
+      provider = VLProvider(model="qwen-vl-max",
+                            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                            api_key=os.environ["DASHSCOPE_API_KEY"])
+      parts = provider.read_parts(Path("photos/555/front.jpg"), Path("photos/555/back.jpg"))
     """
 
     name = "vl"
 
-    def __init__(self, model: str, api_key: str | None = None):
+    PROMPT = (
+        "你是电路板逆向工程助手。请只输出一个 JSON 数组，不要任何解释文字。"
+        "数组每项代表一个元件："
+        '{"ref":"位号(如R1)","value":"型号或参数(如NE555/10k/100nF)","package":"封装(如0603/SOP-8)",'
+        '"lcsc":"立创C号(不知道就留空)","bbox":[x,y,w,h],"confidence":0-1,'
+        '"evidence":"依据(丝印文字/芯片刻字/封装特征)"}。'
+        "看不清的字段留空，不要编造；位号以丝印为准，丝印缺失时按封装与位置给临时位号如 U?1。"
+    )
+
+    def __init__(self, model: str, base_url: str, api_key: str | None = None,
+                 timeout: int = 120):
         self.model = model
+        self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.timeout = timeout
+
+    def _encode(self, path: Path) -> str:
+        import base64
+        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
+
+    def _request(self, payload: dict) -> dict:
+        import urllib.request
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {self.api_key or ''}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    @staticmethod
+    def _extract_json(text: str) -> list[dict]:
+        import re
+        fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+        body = fence.group(1) if fence else text
+        start, end = body.find("["), body.rfind("]")
+        if start < 0 or end < 0:
+            raise ValueError(f"模型未返回 JSON 数组：{text[:200]}")
+        return json.loads(body[start:end + 1])
 
     def read_parts(self, front: Path | None = None, back: Path | None = None) -> list[Part]:
-        raise NotImplementedError(
-            "视觉大模型接入尚未实现。当前可用 MockProvider 跑通全流程；"
-            "接入时只需实现本方法，其余模块无需改动。"
-        )
+        if not self.api_key:
+            raise RuntimeError("未配置该厂商 API Key，无法调用视觉模型")
+        content: list[dict] = [{"type": "text", "text": self.PROMPT}]
+        for tag, p in (("正面", front), ("反面", back)):
+            if p and Path(p).exists():
+                content.append({"type": "text", "text": f"以下为电路板{tag}照片："})
+                content.append({"type": "image_url", "image_url": {"url": self._encode(Path(p))}})
+        resp = self._request({
+            "model": self.model,
+            "messages": [{"role": "user", "content": content}],
+            "temperature": 0,
+        })
+        text = resp["choices"][0]["message"]["content"]
+        rows = self._extract_json(text)
+        return [
+            Part(
+                ref=r.get("ref", ""),
+                value=r.get("value", ""),
+                package=r.get("package", ""),
+                lcsc=r.get("lcsc", ""),
+                bbox=list(r.get("bbox") or []),
+                confidence=float(r.get("confidence", 0.5)),
+                evidence=r.get("evidence", ""),
+            )
+            for r in rows
+        ]
+
+
+# ---------------------------------------------------------------- 五家厂商注册表
+
+VENDORS: dict[str, dict] = {
+    "deepseek": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-vl2",
+                 "env": "DEEPSEEK_API_KEY", "note": "以厂商当期多模态型号为准"},
+    "qwen": {"base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+             "model": "qwen-vl-max", "env": "DASHSCOPE_API_KEY", "note": "通义千问视觉版"},
+    "glm": {"base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4v-plus",
+            "env": "ZHIPU_API_KEY", "note": "智谱 GLM 视觉版"},
+    "minimax": {"base_url": "https://api.minimaxi.com/v1", "model": "MiniMax-VL-01",
+                "env": "MINIMAX_API_KEY", "note": "官方称其电路设计能力强"},
+    "kimi": {"base_url": "https://api.moonshot.cn/v1", "model": "moonshot-v1-8k-vision-preview",
+             "env": "MOONSHOT_API_KEY", "note": "Kimi 视觉预览版"},
+}
+
+
+def provider_for(vendor: str, model: str | None = None, api_key: str | None = None) -> "VLProvider":
+    """按厂商名创建识别器；key 未显式传入时读环境变量。"""
+    import os
+    cfg = VENDORS.get(vendor)
+    if not cfg:
+        raise SystemExit(f"未知厂商：{vendor}（可选：{', '.join(VENDORS)}）")
+    return VLProvider(model=model or cfg["model"], base_url=cfg["base_url"],
+                      api_key=api_key or os.environ.get(cfg["env"]))
 
 
 # ---------------------------------------------------------------- CLI
