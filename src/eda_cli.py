@@ -13,25 +13,35 @@
   [坑10] 板框 ['R',x,y,w,h] 的 (x,y) 是左上角且 Y 向上，实际范围 x..x+w、y-h..y
   [坑10] 原理图连线只接受水平/垂直段，斜线必须拆成 L 型两段
   [坑11] via.create(net, x, y, 孔径, 外径) 孔径在前；line.create(net, layer, ...) net 在前
-  [坑1]  headless 会话偶发不加载文档，失败自动降级为可见窗口会话
+  [坑1]  headless 会话偶发不加载文档，live 模式默认可见窗口会话
   [坑3]  换元件不用 replace，直接 remove+add+补线
 
 两种运行模式：
-  - dry-run（默认，零依赖）：不调用 EDA，输出"操作脚本计划"并做全部静态校验，可离线测试
-  - live：通过 lceda-pro.exe（4.1.128+）真实执行，逐步跑并在收尾跑六项质检
+  - dry-run（默认，零依赖）：输出"操作脚本计划"（JSON 指令清单）并做全部静态校验
+  - live：真实调用 lceda-pro.exe（4.1.128+），四阶段执行：
+      create    → createProject + createSchematic + createPcb + openProject
+      schematic → 按 C 号放件（getByLcscIds→add→getGeometry）+ 按真实引脚坐标 L 型连线
+      pcb       → importChanges 同步 + 元件归位 + 板框 + 自动布线
+      audit     → 六项质检回读 + 截图落盘
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import math
+import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 VIA_PAD_MIN_CLEARANCE_MIL = 20.0  # 实操案例：定版最小净距 33.9 mil，阈值取 20 留余量
+# 焊盘尺寸按封装估算（PCB 焊盘 API 未暴露宽高）：0603 约 30mil，0805 约 40mil
+PAD_SIZE_MIL = {"0603": 30.0, "0805": 40.0, "SOP-8": 26.0, "SOP-8_L5.0-W4.0-P1.27": 26.0,
+                "混合": 40.0, "DIP-8": 36.0}
 LAYERS = {1: "顶层", 2: "底层", 11: "板框层"}
 
 
@@ -89,6 +99,7 @@ class GenPlan:
     traces: list[GenTrace] = field(default_factory=list)
     vias: list[GenVia] = field(default_factory=list)
     pours: list[GenPour] = field(default_factory=list)
+    autoroute: bool = True  # pcb 阶段是否自动布线
 
     @classmethod
     def from_json(cls, data: dict) -> "GenPlan":
@@ -106,7 +117,8 @@ class GenPlan:
                  for p in data.get("pours", [])]
         return cls(components=comps, nets=data.get("nets", {}),
                    outline=data.get("outline", {"x": 0, "y": 0, "w": 0, "h": 0}),
-                   traces=traces, vias=vias, pours=pours)
+                   traces=traces, vias=vias, pours=pours,
+                   autoroute=bool(data.get("autoroute", True)))
 
 
 # ---------------------------------------------------------------- 纯几何/解析函数（可单测）
@@ -152,7 +164,7 @@ def via_pad_clearance(via: GenVia, pad_x: float, pad_y: float,
 
 
 def min_via_clearance(vias: list[GenVia], pads: list[dict]) -> tuple[float, str | None]:
-    """全部过孔对全部贴片焊盘求最小净距。pads: [{ref,pin,x,y,w,h}]。
+    """全部过孔对全部贴片焊盘求最小净距。pads: [{ref,pin,x,y,w,h,hole?}]。
 
     通孔焊盘（如 Type-C 外壳槽孔）用 hole 字段排除，见实操案例坑 6。
     返回 (最小净距, 位置描述)。
@@ -179,6 +191,11 @@ def parse_cli_output(raw: str) -> dict | None:
         return None
 
 
+def sanitize_js(s: str) -> str:
+    """把用户数据安全嵌入 JS 模板（防 `</script>` 类注入与引号截断）。"""
+    return json.dumps(s, ensure_ascii=False)
+
+
 # ---------------------------------------------------------------- 静态校验
 
 def validate_plan(plan: GenPlan) -> list[str]:
@@ -190,9 +207,7 @@ def validate_plan(plan: GenPlan) -> list[str]:
     dup = {r for r in refs if refs.count(r) > 1}
     for r in sorted(dup):
         problems.append(f"位号重复：{r}")
-    net_pins: dict[str, int] = {}
     for net, pins in plan.nets.items():
-        net_pins[net] = len(pins)
         if len(pins) < 2:
             problems.append(f"网络 {net} 只有 {len(pins)} 个引脚，是孤网")
         for ref, _pin in pins:
@@ -217,7 +232,7 @@ def validate_plan(plan: GenPlan) -> list[str]:
     return problems
 
 
-# ---------------------------------------------------------------- JS 脚本生成
+# ---------------------------------------------------------------- dry-run：JSON 指令计划
 
 def js_add_component(c: GenComponent, project_id: str, page: str = "Schematic1") -> str:
     """原理图放元件（已知 C 号直接查库，搜索接口半离线有 bug，见实操案例 Step 2）。"""
@@ -272,6 +287,13 @@ for (const c of list) {
     (nets[n]=nets[n]||[]).push(c.getState_Designator()+'.'+String(p.getState_PadNumber?.())); }
 }
 out.readbackNets = nets;
+out.pads = [];
+for (const c of list) {
+  const pads = await eda.pcb_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId());
+  for (const p of (Array.isArray(pads)?pads:[])) {
+    out.pads.push({ref:c.getState_Designator(), pin:String(p.getState_PadNumber?.()), x:p.getState_X(), y:p.getState_Y()});
+  }
+}
 out.vias = (await eda.pcb_PrimitiveVia.getAll()||[]).map(v=>({x:v.getState_X(), y:v.getState_Y(),
   net:v.getState_Net?.(), outer:v.getState_ViaDiameter?.(), hole:v.getState_HoleSize?.()}));
 out.pours = (await eda.pcb_PrimitivePour.getAll()||[]).map(p=>({layer:p.getState_Layer?.(), net:p.getState_Net?.()}));
@@ -280,6 +302,342 @@ out.ratlines = (await eda.pcb_Document.getRatlines())?.total ?? -1;
 const d = await eda.pcb_Drc.check(true,false,true);
 out.drc = Array.isArray(d)?d.length:String(d);
 return out;"""
+
+
+# ---------------------------------------------------------------- live：可执行 JS 四阶段
+
+def js_phase_create(friendly_name: str, project_name: str) -> str:
+    """阶段 1：创建工程 + 打开 + 原理图 + PCB。
+
+    实测结论（2026-12-13 探针）：createProject 只写盘，工程树不加载
+    （getAllProjectsUuid 为空、getReadyState=notLoaded），必须 openProject(uuid)
+    后 waitForReady 才为 true。createProject 也不初始化任何文档，须显式创建。
+    """
+    return f"""const uuid = await eda.dmt_Project.createProject(
+  {sanitize_js(friendly_name)}, {sanitize_js(project_name)}, undefined, undefined,
+  '拍板建 Photo2PCB 反向重建', undefined, 'eprj3');
+if (!uuid) throw new Error('createProject 返回空，创建失败');
+// 新建工程落盘+首个窗口加载较慢，先等 2s 再打开
+await new Promise(r => eda.sys_Timer.setTimeoutTimer('cd' + Math.random(), 2000, r));
+let ready = false;
+for (let attempt = 0; attempt < 3 && !ready; attempt++) {{
+  try {{ await eda.dmt_Project.openProject(uuid); }} catch (e) {{}}
+  for (let i = 0; i < 10 && !ready; i++) {{
+    try {{ ready = await eda.dmt_Project.waitForReady(); }} catch (e) {{}}
+    if (!ready) await new Promise(r => eda.sys_Timer.setTimeoutTimer('wr' + Math.random(), 1000, r));
+  }}
+}}
+if (!ready) throw new Error('openProject 后工程树仍未就绪（3 轮 × 10 次重试）');
+// 关键：必须用 createBoard() 一次生成"配对且关联"的原理图+PCB。
+// 分开 createSchematic + createPcb 再 createBoard(sch,pcb) 拼出来的工程，
+// importChanges 导不进任何元件（2026-12-13 实测）。
+const boardName = await eda.dmt_Board.createBoard();
+if (!boardName) throw new Error('createBoard 失败');
+for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {{
+  await new Promise(r => eda.sys_Timer.setTimeoutTimer('wb' + Math.random(), 800, r));
+}}
+let schs = null, pcbs = null, boards = null;
+for (let i = 0; i < 6 && (!schs || !schs.length || !pcbs || !pcbs.length); i++) {{
+  schs = await eda.dmt_Schematic.getAllSchematicsInfo();
+  pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+  if (!schs || !schs.length || !pcbs || !pcbs.length) {{
+    await new Promise(r => eda.sys_Timer.setTimeoutTimer('wr' + Math.random(), 1000, r));
+  }}
+}}
+boards = await eda.dmt_Board.getAllBoardsInfo();
+if (!schs || !schs.length || !pcbs || !pcbs.length) throw new Error('Board 创建后文档未就绪');
+let info = null;
+try {{ info = await eda.dmt_Project.getCurrentProjectInfo(); }} catch (e) {{}}
+return {{uuid, boardName, schUuid: schs[0].uuid, pcbUuid: pcbs[0].uuid,
+         boardUuid: boards?.[0]?.uuid || null, name: info?.friendlyName || null,
+         folder: info?.teamUuid || null}};"""
+
+
+def js_phase_schematic(plan: GenPlan) -> str:
+    """阶段 2：原理图放件 + 连线。
+
+    放件链路照抄实操案例验证过的写法（tmp/v13_add.js）：
+    getByLcscIds → add(designator 指定位号) → getGeometry 读真实引脚坐标。
+    连线用真实引脚坐标、按 L 型拆段 [坑10]，网络内引脚逐个链接成链；
+    Source 写后必须等 waitForAllDocsConsistent + waitForPersistReady（SKILL.md 硬性要求）。
+    """
+    comps = [{"ref": c.ref, "lcsc": c.lcsc, "x": c.sch_x, "y": c.sch_y} for c in plan.components]
+    nets = {net: [[ref, pin] for ref, pin in pins] for net, pins in plan.nets.items()}
+    return f"""const projectId=(await eda.dmt_Project.getCurrentProjectInfo()).uuid;
+let ready=false;
+for(let i=0;i<10 && !ready;i++) {{
+  try {{ ready=await eda.dmt_Project.waitForReady(); }} catch(e) {{}}
+  if(!ready) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('r'+Math.random(),1000,r));
+}}
+let schList=null;
+for(let i=0;i<5 && (!schList||!schList.length);i++) {{
+  schList=await eda.dmt_Schematic.getAllSchematicsInfo();
+  if(!schList||!schList.length) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('s'+Math.random(),1000,r));
+}}
+if(!schList||!schList.length) throw new Error('工程内没有原理图文档');
+const sch=schList[0];
+const identity={{projectId,schematicName:sch.name,pageName:sch.page[0].name}};
+const COMP={json.dumps(comps, ensure_ascii=False)};
+const NETS={json.dumps(nets, ensure_ascii=False)};
+const pins={{}};
+const placed=[];
+for (const c of COMP) {{
+  try {{
+    const dev=await eda.lib_Device.getByLcscIds(c.lcsc);
+    if(!dev||!dev.libraryUuid) {{ placed.push({{ref:c.ref,ok:false,err:'库里无此C号'}}); continue; }}
+    const r=await eda.sch_SourcePrimitiveComponent.add({{...identity,libraryUuid:dev.libraryUuid,name:dev.name,x:c.x,y:c.y,designator:c.ref}});
+    if(!r.ok) {{ placed.push({{ref:c.ref,ok:false,err:JSON.stringify(r.error)}}); continue; }}
+    const g=await eda.sch_SourcePin.getGeometry({{...identity,primitiveId:r.value.primitiveId}});
+    pins[c.ref]={{}};
+    for(const p of (g.ok?g.value:[])) pins[c.ref][String(p.pinNumber)]={{x:Math.round(p.x),y:Math.round(p.y)}};
+    placed.push({{ref:c.ref,ok:true}});
+  }} catch(e) {{ placed.push({{ref:c.ref,ok:false,err:e.message}}); }}
+}}
+const wireErrs=[];
+// 拐点避让表：所有引脚坐标 → 所属网络（不在网表里的引脚记 null）。
+// L 型拐点若恰好落在别家引脚上，会形成 T 型连接把两个网络短在一起
+// （2026-12-13 实测：U1.1 被并进 VCC、J1.1 被并进 GND）
+const pinNet={{}};
+for(const [ref,pmap] of Object.entries(pins)) {{
+  for(const [pn,p] of Object.entries(pmap)) pinNet[p.x+','+p.y]=null;
+}}
+for(const [net,ps] of Object.entries(NETS)) {{
+  for(const [ref,pin] of ps) {{ const p=pins[ref]&&pins[ref][pin]; if(p) pinNet[p.x+','+p.y]=net; }}
+}}
+function freeCorner(cx,cy,net) {{
+  let x=cx,y=cy;
+  for(let k=0;k<8;k++) {{
+    const owner=pinNet[x+','+y];
+    // undefined=该点没有引脚；===net=自家引脚，都可以落
+    if(owner===undefined||owner===net) return {{x,y}};
+    y+=10;  // 落在别家引脚（含未接网络的引脚）上：沿空白格推开 10mil 再试
+  }}
+  return {{x,y}};
+}}
+for(const [net,ps] of Object.entries(NETS)) {{
+  const pts=[];
+  for(const [ref,pin] of ps) {{
+    const p=pins[ref]&&pins[ref][pin];
+    if(p) pts.push(p);
+    else wireErrs.push(net+': 引脚不存在 '+ref+'.'+pin);
+  }}
+  for(let i=1;i<pts.length;i++) {{
+    const a=pts[i-1], b=pts[i];
+    const corner=freeCorner(b.x,a.y,net);
+    let segs;
+    if(Math.abs(a.x-b.x)<1e-6||Math.abs(a.y-b.y)<1e-6) segs=[[a,b]];
+    else if(corner.y===a.y) segs=[[a,corner],[corner,b]];
+    else segs=[[a,{{x:a.x,y:corner.y}}],[{{x:a.x,y:corner.y}},{{x:b.x,y:corner.y}}],[{{x:b.x,y:corner.y}},b]];
+    for(const [p,q] of segs) {{
+      const wr=await eda.sch_SourcePrimitiveWire.add({{...identity,line:[[p.x,p.y],[q.x,q.y]],net}});
+      if(!wr.ok) wireErrs.push(net+': '+JSON.stringify(wr.error));
+    }}
+  }}
+}}
+await eda.sch_Document.waitForAllDocsConsistent({{timeoutMs:60000}});
+await eda.sch_SourceDocument.waitForPersistReady({{projectId,timeoutMs:60000}});
+return {{placed, wireErrors:wireErrs, pinComps:Object.keys(pins).length}};"""
+
+
+def js_phase_pcb(plan: GenPlan, timeout_s: int = 600) -> str:
+    """阶段 3：同步 PCB + 元件归位 + 板框 + 自动布线。
+
+    顺序很关键：先 importChanges [坑2]（元件以默认位置出现），再 modify 归位，
+    再画板框 [坑10]，最后自动布线（job 模型轮询，900s 硬顶，见 SKILL.md）。
+    """
+    places = [{"ref": c.ref, "x": c.pcb_x, "y": c.pcb_y, "rotation": c.rotation}
+              for c in plan.components]
+    ox = plan.outline
+    route_js = ""
+    if plan.autoroute:
+        route_js = """
+try {
+  const job = await eda.pcb_Document.startAutoRouting({cornerStyle:EPCB_AutoRoutingCornerStyle.DEGREE_45, optimization:EPCB_AutoRoutingOptimization.COMPLETION});
+  const jobId = job?.jobId ?? job;
+  let st = null;
+  for (let i = 0; i < %d; i++) {
+    await new Promise(r => eda.sys_Timer.setTimeoutTimer('ar' + Math.random(), 2000, r));
+    st = await eda.pcb_Document.getAutoJobStatus(jobId);
+    const s = JSON.stringify(st || {});
+    if (s.includes('finish') || s.includes('done') || s.includes('complete') || s.includes('Fail')) break;
+  }
+  out.route = st ? JSON.stringify(st).slice(0, 300) : 'no-status';
+} catch (e) { out.route = 'error:' + e.message; }""" % max(10, timeout_s // 2)
+    else:
+        route_js = "\nout.route = 'skipped';"
+    pours = [{"net": p.net, "layer": p.layer,
+              "name": p.name or f"{p.net}_L{p.layer}",
+              "rect": [ox["x"], ox["y"], ox["w"], ox["h"]]} for p in plan.pours]
+    pour_js = ""
+    if pours:
+        pour_js = f"""
+// 覆铜四步法（实操案例 Step 8），放在布线之后
+const POURS={json.dumps(pours, ensure_ascii=False)};
+out.pours=[];
+for (const p of POURS) {{
+  try {{
+    const poly2 = await eda.pcb_MathPolygon.createPolygon(['R',p.rect[0],p.rect[1],p.rect[2],p.rect[3],0,0]);
+    const pour = await eda.pcb_PrimitivePour.create(p.net, p.layer, poly2, 'solid', true, p.name, 5, 10, false);
+    if (pour) {{
+      await pour.setState_Net(p.net);
+      await pour.setState_PreserveSilos(false);
+      await pour.done();
+      out.pours.push({{net:p.net, ok:true}});
+    }} else out.pours.push({{net:p.net, ok:false}});
+  }} catch (e) {{ out.pours.push({{net:p.net, err:e.message}}); }}
+}}
+for (let i=0;i<2;i++) {{ try {{ await eda.pcb_PrimitivePour.rebuildAllCopperRegions(); }} catch (e) {{}} }}
+"""
+    return f"""const out={{}};
+let ready=false;
+for(let i=0;i<10 && !ready;i++) {{
+  try {{ ready=await eda.dmt_Project.waitForReady(); }} catch(e) {{}}
+  if(!ready) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('pr'+Math.random(),1000,r));
+}}
+let schList=null;
+for(let i=0;i<5 && (!schList||!schList.length);i++) {{
+  schList=await eda.dmt_Schematic.getAllSchematicsInfo();
+  if(!schList||!schList.length) await new Promise(r=>eda.sys_Timer.setTimeoutTimer('ps'+Math.random(),1000,r));
+}}
+if(!schList||!schList.length) throw new Error('工程内没有原理图文档');
+const schTab=await eda.dmt_EditorControl.openDocument(schList[0].uuid);
+try {{ await eda.dmt_EditorControl.waitForDocumentReady(schTab, 30000); }} catch(e) {{}}
+const pcbs=await eda.dmt_Pcb.getAllPcbsInfo();
+if(!pcbs||!pcbs.length) throw new Error('工程内没有 PCB 文档');
+const pcbUuid=pcbs[0].uuid;
+const pcbTab=await eda.dmt_EditorControl.openDocument(pcbUuid);
+try {{ await eda.dmt_EditorControl.waitForDocumentReady(pcbTab, 30000); }} catch(e) {{}}
+// 清空上一次残留的走线/过孔/覆铜：重跑时旧铜会与新网表冲突，
+// 实测出现过 VCC 走线与 U1.1(GND) 焊盘距离 0mil 的短路 DRC
+try {{ const lids=await eda.pcb_PrimitiveLine.getAllPrimitiveId(); if(lids&&lids.length) {{ await eda.pcb_PrimitiveLine.delete(lids); out.clearedLines=lids.length; }} }} catch(e) {{}}
+try {{ const vids=await eda.pcb_PrimitiveVia.getAllPrimitiveId(); if(vids&&vids.length) {{ await eda.pcb_PrimitiveVia.delete(vids); out.clearedVias=vids.length; }} }} catch(e) {{}}
+try {{ const pids=await eda.pcb_PrimitivePour.getAllPrimitiveId(); if(pids&&pids.length) {{ await eda.pcb_PrimitivePour.delete(pids); out.clearedPours=pids.length; }} }} catch(e) {{}}
+await eda.pcb_Document.importChanges(undefined, true);
+await new Promise(r=>eda.sys_Timer.setTimeoutTimer('p2pcb'+Math.random(),1500,r));
+const ids=await eda.pcb_PrimitiveComponent.getAllPrimitiveId();
+const comps=await eda.pcb_PrimitiveComponent.get(ids||[]);
+const byRef={{}};
+for(const c of (Array.isArray(comps)?comps:[])) byRef[c.getState_Designator()]=c.getState_PrimitiveId();
+const PLACE={json.dumps(places, ensure_ascii=False)};
+const missing=[];
+for(const p of PLACE) {{
+  const id=byRef[p.ref];
+  if(id===undefined) {{ missing.push(p.ref); continue; }}
+  await eda.pcb_PrimitiveComponent.modify(id,{{x:p.x,y:p.y,rotation:p.rotation||0,layer:1}});
+}}
+out.moved=PLACE.length-missing.length;
+out.missing=missing;
+const poly = await eda.pcb_MathPolygon.createPolygon(['R',{ox['x']},{ox['y']},{ox['w']},{ox['h']},0,0]);
+await eda.pcb_PrimitivePolyline.create('', 11, poly, 10, false);
+{route_js}
+{pour_js}
+return out;"""
+
+
+def js_phase_ensure_docs() -> str:
+    """复用模式：不建新工程，在当前已打开工程上补齐原理图与 PCB（缺什么建什么）。
+
+    实测坑（2026-12-13）：`open --path` 返回后工程树尚未加载，
+    此时 getAllSchematicsInfo 返回空 → 会误建空原理图。必须先等工程就绪，
+    且空列表要重试几次才判定"真的没有"。
+    """
+    return """const out = {};
+let ready = false;
+for (let i = 0; i < 10 && !ready; i++) {
+  try { ready = await eda.dmt_Project.waitForReady(); } catch (e) {}
+  if (!ready) await new Promise(r => eda.sys_Timer.setTimeoutTimer('rd' + Math.random(), 1000, r));
+}
+out.ready = ready;
+let schs = null;
+for (let i = 0; i < 5 && (!schs || !schs.length); i++) {
+  schs = await eda.dmt_Schematic.getAllSchematicsInfo();
+  if (!schs || !schs.length) await new Promise(r => eda.sys_Timer.setTimeoutTimer('ss' + Math.random(), 1000, r));
+}
+if (schs && schs.length) { out.schUuid = schs[0].uuid; out.schCreated = false; }
+else {
+  out.schUuid = await eda.dmt_Schematic.createSchematic();
+  out.schCreated = true;
+  for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {
+    await new Promise(r => eda.sys_Timer.setTimeoutTimer('es' + Math.random(), 800, r));
+  }
+}
+let pcbs = null;
+for (let i = 0; i < 5 && (!pcbs || !pcbs.length); i++) {
+  pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+  if (!pcbs || !pcbs.length) await new Promise(r => eda.sys_Timer.setTimeoutTimer('pp' + Math.random(), 1000, r));
+}
+if (pcbs && pcbs.length) { out.pcbUuid = pcbs[0].uuid; out.pcbCreated = false; }
+else {
+  out.pcbUuid = await eda.dmt_Pcb.createPcb();
+  out.pcbCreated = true;
+  for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {
+    await new Promise(r => eda.sys_Timer.setTimeoutTimer('ep' + Math.random(), 800, r));
+  }
+}
+// 关键：没有 Board 绑定，importChanges 导不进任何元件（游离文档）
+let boards = null;
+for (let i = 0; i < 5 && (!boards || !boards.length); i++) {
+  boards = await eda.dmt_Board.getAllBoardsInfo();
+  if (!boards || !boards.length) await new Promise(r => eda.sys_Timer.setTimeoutTimer('bb' + Math.random(), 1000, r));
+}
+if (boards && boards.length) { out.boardUuid = boards[0].uuid; out.boardCreated = false; }
+else {
+  out.boardUuid = await eda.dmt_Board.createBoard(out.schUuid, out.pcbUuid);
+  out.boardCreated = true;
+  for (let i = 0; i < 8 && !(await eda.dmt_Project.waitForReady()); i++) {
+    await new Promise(r => eda.sys_Timer.setTimeoutTimer('eb' + Math.random(), 800, r));
+  }
+}
+// 回读原理图已放置元件数（画布 API），确认图纸内容而不是空页
+try {
+  const tab = await eda.dmt_EditorControl.openDocument(out.schUuid);
+  try { await eda.dmt_EditorControl.waitForDocumentReady(tab, 30000); } catch (e) {}
+  const comps = await eda.sch_PrimitiveComponent.getAll();
+  out.schCompCount = Array.isArray(comps) ? comps.length : null;
+} catch (e) { out.schCompCount = 'err:' + e.message; }
+try { out.name = (await eda.dmt_Project.getCurrentProjectInfo())?.friendlyName || null; } catch (e) {}
+return out;"""
+
+
+def js_phase_clear_schematic() -> str:
+    """清空当前原理图页的全部元件与连线（重跑前重置，避免重复放件）。"""
+    return """const out = {};
+let ready = false;
+for (let i = 0; i < 15 && !ready; i++) {
+  try { ready = await eda.dmt_Project.waitForReady(); } catch (e) {}
+  if (!ready) await new Promise(r => eda.sys_Timer.setTimeoutTimer('c' + Math.random(), 1000, r));
+}
+const schs = await eda.dmt_Schematic.getAllSchematicsInfo() || [];
+const sch = schs.find(s => (s.page || []).length) || schs[0];
+if (!sch) throw new Error('没有原理图可清空');
+const page = (sch.page || [])[0];
+const tab = await eda.dmt_EditorControl.openDocument(page.uuid);
+try { await eda.dmt_EditorControl.waitForDocumentReady(tab, 30000); } catch (e) {}
+try {
+  const ids = await eda.sch_PrimitiveComponent.getAllPrimitiveId();
+  if (Array.isArray(ids) && ids.length) { await eda.sch_PrimitiveComponent.delete(ids); out.comps = ids.length; }
+} catch (e) { out.compErr = e.message; }
+try {
+  const wids = (await eda.sch_PrimitiveWire.getAll() || []).map(w => w.getState_PrimitiveId());
+  if (wids.length) { await eda.sch_PrimitiveWire.delete(wids); out.wires = wids.length; }
+} catch (e) { out.wireErr = e.message; }
+const projectId = (await eda.dmt_Project.getCurrentProjectInfo()).uuid;
+await eda.sch_SourceDocument.waitForPersistReady({ projectId, timeoutMs: 60000 }).catch(() => false);
+return out;"""
+
+
+def js_phase_screenshot() -> str:
+    """截图自检（实操案例坑 12：交付前必须目检）。"""
+    return """const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+const tabId = await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+try { await eda.dmt_EditorControl.waitForDocumentReady(tabId, 30000); } catch(e) {}
+const blob = await eda.dmt_EditorControl.getCurrentRenderedAreaImage(tabId);
+const b64 = await new Promise((resolve) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+  reader.readAsDataURL(blob);
+});
+return {pngBase64: b64};"""
 
 
 # ---------------------------------------------------------------- 六项质检
@@ -310,12 +668,21 @@ def audit_checks(audit: dict, plan: GenPlan) -> list[dict]:
     results.append({"name": "网表回读比对", "ok": not diffs, "detail": "；".join(diffs) or "一致"})
 
     pads = []
-    for c in plan.components:
-        for net, pins in plan.nets.items():
-            for ref, pin in pins:
-                if ref == c.ref:
-                    pads.append({"ref": ref, "pin": pin, "x": c.pcb_x, "y": c.pcb_y,
-                                 "w": 60, "h": 60})  # 无焊盘尺寸数据时用保守估计
+    pkg_of = {c.ref: c.package for c in plan.components}
+    audit_pads = audit.get("pads") or []
+    if audit_pads:
+        # 优先用 PCB 回读的真实焊盘坐标，尺寸按封装估算（API 未暴露焊盘宽高）
+        for p in audit_pads:
+            size = PAD_SIZE_MIL.get(pkg_of.get(p.get("ref", ""), ""), 30.0)
+            pads.append({"ref": p.get("ref"), "pin": p.get("pin"), "x": p.get("x"), "y": p.get("y"),
+                         "w": size, "h": size})
+    else:
+        for c in plan.components:
+            for net, pins in plan.nets.items():
+                for ref, pin in pins:
+                    if ref == c.ref:
+                        pads.append({"ref": ref, "pin": pin, "x": c.pcb_x, "y": c.pcb_y,
+                                     "w": 30, "h": 30})
     vias = [GenVia(v["net"], v["x"], v["y"], v.get("hole", 12), v.get("outer", 24))
             for v in audit.get("vias", [])]
     if vias and pads:
@@ -336,37 +703,44 @@ def audit_checks(audit: dict, plan: GenPlan) -> list[dict]:
     return results
 
 
-# ---------------------------------------------------------------- 会话与生成器
+# ---------------------------------------------------------------- 会话
 
 class EdaSession:
-    """嘉立创EDA CLI 会话（live 模式）。调用方式见实操案例第 2 节。"""
+    """嘉立创EDA CLI 会话。调用方式见实操案例第 2 节：必须用 bash 调、过滤 NODE_OPTIONS。"""
 
-    def __init__(self, exe: str | Path, project: str | Path, code_dir: str | Path = "tmp"):
+    def __init__(self, exe: str | Path, code_dir: str | Path = "tmp"):
         self.exe = str(exe)
-        self.project = str(project)
         self.code_dir = Path(code_dir)
         self.session_id: str | None = None
 
-    def open(self, headless: bool = True) -> str:
-        """打开专属会话。headless 失败时自动降级可见窗口 [坑1]。"""
-        cmd = [self.exe, "open", "--path", self.project, "--headless", "true" if headless else "false"]
-        raw = subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout
-        parsed = parse_cli_output(raw)
+    def _run(self, args: list[str], timeout: int) -> str:
+        proc = subprocess.run([self.exe, *args], capture_output=True, text=True, timeout=timeout)
+        return proc.stdout
+
+    def open(self, project_path: str | Path | None = None, headless: bool = False) -> str:
+        """打开专属会话。默认可见窗口（headless 偶发不加载文档 [坑1]）。"""
+        cmd = ["open"]
+        if project_path:
+            cmd += ["--path", str(project_path)]
+        if headless:
+            cmd += ["--headless", "true"]
+        parsed = parse_cli_output(self._run(cmd, 120))
         if not parsed or not parsed.get("value"):
-            if headless:
-                return self.open(headless=False)  # 降级重试
-            raise RuntimeError(f"无法打开 EDA 会话：{raw[:200]}")
-        self.session_id = parsed["value"].get("sessionId") or parsed["value"].get("id")
+            raise RuntimeError(f"无法打开 EDA 会话：{json.dumps(parsed, ensure_ascii=False)[:200]}")
+        value = parsed["value"]
+        self.session_id = value.get("sessionId") or value.get("id")
+        if not self.session_id:
+            raise RuntimeError(f"会话响应缺少 sessionId：{json.dumps(value, ensure_ascii=False)[:200]}")
         return self.session_id
 
-    def invoke(self, js_text: str, tag: str = "step") -> dict | None:
-        """在会话里执行一段 JS，返回解析后的 {"ok":...}。"""
+    def invoke(self, js_text: str, tag: str = "step", timeout_s: int = 120) -> dict | None:
+        """在会话里执行一段 JS，返回解析后的 {"ok":...}。长操作请调大 timeout_s。"""
         self.code_dir.mkdir(parents=True, exist_ok=True)
-        path = self.code_dir / f"gen_{tag}.js"
+        path = self.code_dir / f"gen_{re.sub(r'[^0-9A-Za-z_]', '_', tag)[:40]}.js"
         path.write_text(js_text, encoding="utf-8")
-        raw = subprocess.run([self.exe, "invoke", "--session", self.session_id,
-                              "--code-file", str(path)],
-                             capture_output=True, text=True, timeout=180).stdout
+        raw = self._run(["invoke", "--session", self.session_id,
+                         "--code-file", str(path), "--timeout", str(int(timeout_s * 1000))],
+                        timeout_s + 60)
         return parse_cli_output(raw)
 
     def close(self, destroy: bool = True) -> None:
@@ -374,20 +748,27 @@ class EdaSession:
             args = ["session", "close", "--session", self.session_id]
             if destroy:
                 args += ["--destroy"]
-            subprocess.run([self.exe, *args], capture_output=True, text=True, timeout=60)
+            try:
+                self._run(args, 60)
+            except Exception:
+                pass
             self.session_id = None
 
 
+# ---------------------------------------------------------------- 生成器编排
+
 class ProjectGenerator:
-    """编排生成步骤。dry_run=True 时只产出脚本计划与校验报告，不碰 EDA。"""
+    """编排生成步骤。dry_run=True 只产出脚本计划与校验报告；live 四阶段真实执行。"""
 
     def __init__(self, plan: GenPlan, outdir: str | Path, project_id: str = "PROJECT"):
         self.plan = plan
         self.outdir = Path(outdir)
         self.project_id = project_id
 
+    # ---- dry-run ----
+
     def build_step_scripts(self) -> list[dict]:
-        """按执行顺序产出每一步的 JS 指令（dry-run 时落盘作为计划与证据）。"""
+        """按执行顺序产出每一步的 JSON 指令（dry-run 落盘作为计划与证据）。"""
         steps: list[dict] = []
         for c in self.plan.components:
             steps.append({"step": f"add_component_{c.ref}", "js": js_add_component(c, self.project_id)})
@@ -430,18 +811,82 @@ class ProjectGenerator:
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return report
 
-    def generate_live(self, exe: str | Path, project: str | Path) -> dict:
-        """真实模式：逐步执行，收尾跑六项质检。"""
-        session = EdaSession(exe, project, self.outdir / "js")
-        session.open()
+    # ---- live ----
+
+    def generate_live(self, exe: str | Path, project_name: str,
+                      session_factory=EdaSession, reuse_path: str | Path | None = None,
+                      skip_schematic: bool = False, clear_schematic: bool = False) -> dict:
+        """真实模式：create → schematic → pcb → audit(+screenshot)，收尾跑六项质检。
+
+        project_name 只能是字母/数字/中划线（createProject 硬约束）。
+        reuse_path 非空时不建新工程，直接打开该 .eprj3 并补齐文档（续跑半成品）。
+        skip_schematic=True 跳过放件连线（原理图已完成、只续 PCB 阶段时用，避免重复放件）。
+        clear_schematic=True 放件前先清空现有原理图页（重跑前重置）。
+        """
+        problems = validate_plan(self.plan)
+        if problems:
+            return {"mode": "live", "ok": False, "error": "静态校验未通过", "problems": problems}
+
+        self.outdir.mkdir(parents=True, exist_ok=True)
+        session = session_factory(exe, self.outdir / "js")
+        report: dict = {"mode": "live", "projectName": project_name,
+                        "reused": bool(reuse_path), "phases": {}}
         try:
-            last = None
-            for s in self.build_step_scripts():
-                last = session.invoke(s["js"], tag=s["step"].replace(" ", "_")[:40])
-            if not last or not last.get("ok"):
-                return {"mode": "live", "ok": False, "error": "audit 脚本未返回结果"}
-            checks = audit_checks(last.get("value", {}), self.plan)
-            return {"mode": "live", "ok": all(c["ok"] for c in checks), "checks": checks}
+            if reuse_path:
+                session.open(reuse_path)
+                r = session.invoke(js_phase_ensure_docs(), tag="create", timeout_s=180)
+            else:
+                session.open()
+                r = session.invoke(js_phase_create(f"拍板建重建 {project_name}", project_name),
+                                   tag="create", timeout_s=180)
+            if not r or not r.get("ok"):
+                return {"mode": "live", "ok": False, "error": "create 阶段失败", "raw": r}
+            report["project"] = r.get("value") or {}
+            report["phases"]["create"] = {"ok": True}
+
+            if clear_schematic:
+                r = session.invoke(js_phase_clear_schematic(), tag="clear", timeout_s=180)
+                report["phases"]["clear"] = (r or {}).get("value") or {"ok": bool(r and r.get("ok"))}
+
+            r = session.invoke(js_phase_schematic(self.plan), tag="schematic", timeout_s=600) \
+                if not skip_schematic else {"ok": True, "value": {"skipped": True}}
+            if not r or not r.get("ok"):
+                return {"mode": "live", "ok": False, "error": "schematic 阶段失败", "raw": r}
+            sch = r.get("value") or {}
+            report["phases"]["schematic"] = sch
+            bad = [p for p in sch.get("placed", []) if not p.get("ok")]
+            if bad:
+                report["ok"] = False
+                report["error"] = f"{len(bad)} 个元件放置失败"
+                return report
+
+            r = session.invoke(js_phase_pcb(self.plan), tag="pcb", timeout_s=900)
+            if not r or not r.get("ok"):
+                report["ok"] = False
+                report["error"] = "pcb 阶段失败"
+                report["raw"] = r
+                return report
+            report["phases"]["pcb"] = r.get("value") or {}
+
+            r = session.invoke(js_audit_script(), tag="audit", timeout_s=300)
+            if not r or not r.get("ok"):
+                report["ok"] = False
+                report["error"] = "audit 阶段失败"
+                report["raw"] = r
+                return report
+            audit = r.get("value") or {}
+            report["audit"] = audit
+            report["checks"] = audit_checks(audit, self.plan)
+
+            r = session.invoke(js_phase_screenshot(), tag="screenshot", timeout_s=120)
+            png_path = None
+            if r and r.get("ok") and (r.get("value") or {}).get("pngBase64"):
+                png_path = self.outdir / f"{project_name}_pcb.png"
+                png_path.write_bytes(base64.b64decode(r["value"]["pngBase64"]))
+            report["screenshot"] = str(png_path) if png_path else None
+
+            report["ok"] = all(c["ok"] for c in report["checks"])
+            return report
         finally:
             session.close()
 
@@ -450,20 +895,30 @@ class ProjectGenerator:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="M4 工程生成层：网表 → 嘉立创EDA .eprj3 计划/工程")
-    ap.add_argument("--input", required=True, help="生成计划 JSON（components/nets/outline/traces/vias/pours）")
+    ap.add_argument("--input", required=True, help="生成计划 JSON（components/nets/outline/...）")
     ap.add_argument("--outdir", default="work/gen_plan", help="输出目录")
-    ap.add_argument("--live", action="store_true", help="真实调用 EDA CLI（默认 dry-run）")
+    ap.add_argument("--live", action="store_true", help="真实调用 EDA CLI 创建工程（默认 dry-run）")
+    ap.add_argument("--name", help="live 模式工程名（仅字母数字中划线）；--reuse 时可省略")
+    ap.add_argument("--reuse", help="复用已有 .eprj3（续跑半成品工程，不新建）")
+    ap.add_argument("--skip-schematic", action="store_true",
+                    help="跳过放件连线阶段（原理图已完成、只续 PCB 时用，避免重复放件）")
+    ap.add_argument("--clear-schematic", action="store_true",
+                    help="放件前清空原理图（重跑前重置）")
     ap.add_argument("--exe", default="D:/lceda-pro/lceda-pro.exe", help="EDA 可执行文件路径")
-    ap.add_argument("--project", help="目标 .eprj3 工程路径（live 模式必填）")
     args = ap.parse_args(argv)
 
     plan = GenPlan.from_json(json.loads(Path(args.input).read_text(encoding="utf-8")))
     gen = ProjectGenerator(plan, args.outdir)
 
     if args.live:
-        if not args.project:
-            raise SystemExit("live 模式必须用 --project 指定 .eprj3 路径")
-        result = gen.generate_live(args.exe, args.project)
+        name = args.name or (Path(args.reuse).stem if args.reuse else None)
+        if not name:
+            raise SystemExit("live 模式必须用 --name 指定工程名，或用 --reuse 指定已有工程")
+        if not re.fullmatch(r"[A-Za-z0-9-]+", name):
+            raise SystemExit("工程名只能包含字母、数字、中划线（createProject 硬约束）")
+        result = gen.generate_live(args.exe, name, reuse_path=args.reuse,
+                                   skip_schematic=args.skip_schematic,
+                                   clear_schematic=args.clear_schematic)
     else:
         result = gen.generate_dry_run()
 

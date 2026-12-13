@@ -1,5 +1,6 @@
 """eda_cli 的单元测试：M4 工程生成层的几何、校验、脚本与质检逻辑。"""
 
+import base64
 import json
 import sys
 import tempfile
@@ -9,7 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from eda_cli import (  # noqa: E402
-    GenPlan, GenVia, ProjectGenerator, audit_checks, js_wire_segments,
+    GenPlan, GenVia, ProjectGenerator, audit_checks, js_phase_create, js_phase_pcb,
+    js_phase_schematic, js_phase_screenshot, js_wire_segments,
     l_shape, min_via_clearance, outline_range, parse_cli_output,
     point_to_rect_distance, via_pad_clearance, validate_plan,
 )
@@ -193,6 +195,180 @@ class TestAuditChecks(unittest.TestCase):
     def test_component_count_mismatch(self):
         checks = audit_checks(self._audit(componentCount=2), make_plan())
         self.assertFalse(next(c for c in checks if c["name"] == "元件数一致")["ok"])
+
+
+# 1x1 透明 PNG，供截图阶段假会话使用
+_TINY_PNG_B64 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+                 "AAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+
+class TestLiveScripts(unittest.TestCase):
+    """live 四阶段脚本：必须包含真实 API 调用与踩坑对策。"""
+
+    def test_phase_create_uses_eprj3(self):
+        js = js_phase_create("测试工程", "test-1")
+        self.assertIn("createProject", js)
+        self.assertIn("'eprj3'", js)
+        # 实测：createProject 后必须 openProject 工程树才加载
+        self.assertLess(js.index("openProject"), js.index("createBoard"))
+        # 实测：必须用 createBoard() 生成配对文档，否则 importChanges 导不进元件
+        self.assertIn("dmt_Board.createBoard()", js)
+
+    def test_phase_schematic_embeds_plan_and_barriers(self):
+        plan = make_plan()
+        js = js_phase_schematic(plan)
+        self.assertIn("getByLcscIds", js)
+        self.assertIn("sch_SourcePrimitiveComponent.add", js)
+        self.assertIn("sch_SourcePin.getGeometry", js)
+        self.assertIn("sch_SourcePrimitiveWire.add", js)
+        self.assertIn("waitForAllDocsConsistent", js)  # SKILL.md：Source 写后必须等 barrier
+        self.assertIn("waitForPersistReady", js)
+        for c in plan.components:
+            self.assertIn(f'"{c.ref}"', js)
+        self.assertIn("Math.abs(a.x-b.x)", js)  # L 型拆段 [坑10]
+
+    def test_phase_pcb_has_sync_outline_route(self):
+        js = js_phase_pcb(make_plan())
+        self.assertIn("importChanges", js)  # [坑2]
+        self.assertIn("'R'", js)            # 板框 [坑10]
+        self.assertIn("startAutoRouting", js)
+        self.assertIn("getAutoJobStatus", js)
+        # 重跑必须先清旧铜，否则旧走线会压焊盘短路（实测 VCC 走线压 U1.1 GND 0mil）
+        self.assertIn("pcb_PrimitiveLine.delete", js)
+        self.assertIn("pcb_PrimitiveVia.delete", js)
+        # 覆铜四步法
+        self.assertIn("pcb_PrimitivePour.create", js)
+        self.assertIn("rebuildAllCopperRegions", js)
+
+    def test_phase_pcb_route_optional(self):
+        plan = make_plan()
+        plan.autoroute = False
+        self.assertIn("skipped", js_phase_pcb(plan))
+
+    def test_phase_screenshot_returns_base64(self):
+        js = js_phase_screenshot()
+        self.assertIn("getCurrentRenderedAreaImage", js)
+        self.assertIn("readAsDataURL", js)
+
+
+class FakeSession:
+    """generate_live 的注入假会话：按 tag 返回罐头响应，记录调用顺序。"""
+
+    def __init__(self, exe, code_dir, audit_overrides=None, place_ok=True):
+        self.calls = []
+        self.audit_overrides = audit_overrides or {}
+        self.place_ok = place_ok
+
+    def open(self, project_path=None, headless=False):
+        self.calls.append("open")
+        self.opened_path = project_path
+
+    def invoke(self, js, tag="step", timeout_s=120):
+        self.calls.append(tag)
+        if tag == "create":
+            return {"ok": True, "value": {"uuid": "u-1", "path": "/tmp/x.eprj3"}}
+        if tag == "schematic":
+            placed = ([{"ref": c.ref, "ok": True} for c in make_plan().components]
+                      if self.place_ok else
+                      [{"ref": "U1", "ok": False, "err": "库里无此C号"}])
+            return {"ok": True, "value": {"placed": placed, "wireErrors": [], "pinComps": len(placed)}}
+        if tag == "pcb":
+            return {"ok": True, "value": {"moved": 3, "missing": [], "route": "skipped"}}
+        if tag == "audit":
+            audit = {"componentCount": 3, "readbackNets": {
+                "VCC": ["U1.8", "R1.1"], "NET_RC2": ["R1.2", "C1.1"], "GND": ["U1.1", "C1.2"]},
+                "vias": [], "fills": 1, "ratlines": 0, "drc": 0}
+            audit.update(self.audit_overrides)
+            return {"ok": True, "value": audit}
+        if tag == "screenshot":
+            return {"ok": True, "value": {"pngBase64": _TINY_PNG_B64}}
+        return None
+
+    def close(self, destroy=True):
+        self.calls.append("close")
+
+
+class TestGenerateLive(unittest.TestCase):
+    def test_happy_path_phases_and_checks(self):
+        holder = {}
+
+        def factory(exe, code_dir):
+            holder["s"] = FakeSession(exe, code_dir)
+            return holder["s"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = ProjectGenerator(make_plan(), tmp).generate_live("fake-exe", "demo-1", factory)
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False))
+        self.assertEqual(holder["s"].calls,
+                         ["open", "create", "schematic", "pcb", "audit", "screenshot", "close"])
+        self.assertEqual(report["project"]["uuid"], "u-1")
+        check_names = [c["name"] for c in report["checks"]]
+        self.assertIn("飞线为 0", check_names)
+        self.assertIn("DRC 违规为 0", check_names)
+
+    def test_place_failure_aborts(self):
+        def factory(exe, code_dir):
+            return FakeSession(exe, code_dir, place_ok=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = ProjectGenerator(make_plan(), tmp).generate_live("fake-exe", "demo-1", factory)
+        self.assertFalse(report["ok"])
+        self.assertIn("放置失败", report["error"])
+
+    def test_audit_failure_reflected_in_ok(self):
+        def factory(exe, code_dir):
+            return FakeSession(exe, code_dir, audit_overrides={"ratlines": 5})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = ProjectGenerator(make_plan(), tmp).generate_live("fake-exe", "demo-1", factory)
+        self.assertFalse(report["ok"])
+        rats = next(c for c in report["checks"] if c["name"] == "飞线为 0")
+        self.assertFalse(rats["ok"])
+
+    def test_static_problems_block_live(self):
+        plan = make_plan()
+        plan.nets["GND"] = [["U1", "1"]]  # 孤网
+        with tempfile.TemporaryDirectory() as tmp:
+            report = ProjectGenerator(plan, tmp).generate_live("fake-exe", "demo-1", FakeSession)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["error"], "静态校验未通过")
+
+    def test_reuse_opens_given_project(self):
+        holder = {}
+
+        def factory(exe, code_dir):
+            holder["s"] = FakeSession(exe, code_dir)
+            return holder["s"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = ProjectGenerator(make_plan(), tmp).generate_live(
+                "fake-exe", "demo-1", factory, reuse_path="C:/proj/x.eprj3")
+        self.assertTrue(report["ok"], json.dumps(report, ensure_ascii=False))
+        self.assertTrue(report["reused"])
+        self.assertEqual(holder["s"].opened_path, "C:/proj/x.eprj3")
+        self.assertEqual(holder["s"].calls[0], "open")
+
+
+class TestAuditUsesRealPads(unittest.TestCase):
+    """净距必须用 PCB 回读的真实焊盘坐标，而不是元件中心。"""
+
+    def _audit(self, via_x, pad_x):
+        return {"componentCount": 3,
+                "readbackNets": {"VCC": ["U1.8", "R1.1"], "NET_RC2": ["R1.2", "C1.1"],
+                                 "GND": ["U1.1", "C1.2"]},
+                "vias": [{"x": via_x, "y": 0, "net": "VCC", "outer": 24, "hole": 12}],
+                "pads": [{"ref": "U1", "pin": "8", "x": pad_x, "y": 0}],
+                "fills": 1, "ratlines": 0, "drc": 0}
+
+    def test_far_pad_passes(self):
+        checks = audit_checks(self._audit(via_x=1000, pad_x=1200), make_plan())
+        c = next(c for c in checks if c["name"] == "过孔-焊盘净距")
+        self.assertTrue(c["ok"], c["detail"])
+
+    def test_near_pad_fails(self):
+        checks = audit_checks(self._audit(via_x=1030, pad_x=1000), make_plan())
+        c = next(c for c in checks if c["name"] == "过孔-焊盘净距")
+        self.assertFalse(c["ok"], c["detail"])
 
 
 if __name__ == "__main__":
