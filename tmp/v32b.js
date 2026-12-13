@@ -1,0 +1,14 @@
+const out={};
+const pcbs = await eda.dmt_Pcb.getAllPcbsInfo();
+await eda.dmt_EditorControl.openDocument(pcbs[0].uuid);
+const d = await eda.pcb_Drc.check(true,false,true);
+const arr = Array.isArray(d)?d:[];
+out.drcTop = arr.map(x=>({name:x.name,n:(x.list||[]).length}));
+for (const g of arr) if (g.name==='Connection Error') for (const net of (g.list||[])) out['conn_'+net.name]=(net.list||[]).map(e=>e.obj1?.suffix);
+out.rats = (await eda.pcb_Document.getRatlines())?.total ?? -1;
+const lines = await eda.pcb_PrimitiveLine.getAll();
+const la = Array.isArray(lines)?lines:[];
+out.allTracks = la.length;
+out.gndTracks = la.filter(l=>(l.getState_Net?.()||'')==='GND').length;
+out.gndList = la.filter(l=>(l.getState_Net?.()||'')==='GND').map(l=>({len:Math.round(Math.hypot(l.getState_EndX()-l.getState_StartX(), l.getState_EndY()-l.getState_StartY())), x1:Math.round(l.getState_StartX()), y1:Math.round(l.getState_StartY()), x2:Math.round(l.getState_EndX()), y2:Math.round(l.getState_EndY())}));
+return out;
