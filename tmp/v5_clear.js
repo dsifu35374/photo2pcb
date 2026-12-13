@@ -1,0 +1,10 @@
+const lines = await eda.pcb_PrimitiveLine.getAll();
+const vias = await eda.pcb_PrimitiveVia.getAll();
+const lineIds = Array.isArray(lines) ? lines.map(l => l.getState_PrimitiveId()) : [];
+const viaIds = Array.isArray(vias) ? vias.map(v => v.getState_PrimitiveId()) : [];
+let ld = false, vd = false;
+if (lineIds.length) ld = await eda.pcb_PrimitiveLine.delete(lineIds);
+if (viaIds.length) vd = await eda.pcb_PrimitiveVia.delete(viaIds);
+const l2 = await eda.pcb_PrimitiveLine.getAll();
+const v2 = await eda.pcb_PrimitiveVia.getAll();
+return { deletedLines: lineIds.length, deletedVias: viaIds.length, ld, vd, remainLines: Array.isArray(l2)?l2.length:-1, remainVias: Array.isArray(v2)?v2.length:-1 };
